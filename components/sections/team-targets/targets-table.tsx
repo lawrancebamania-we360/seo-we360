@@ -186,7 +186,7 @@ export function TargetsTable({
                     <TargetRow key={row.id} row={row} onOpen={() => setDrawer(row)} />
                   ))}
                   {open && g.coRows.map((row) => (
-                    <TargetRow key={`co-${row.id}`} row={row} coOwned onOpen={() => setDrawer(row)} />
+                    <TargetRow key={`co-${row.id}`} row={row} coOwned selfId={g.key} onOpen={() => setDrawer(row)} />
                   ))}
                 </div>
               );
@@ -230,14 +230,19 @@ function ProgressCell({ ratio, awaitingFraction, strong, label }: { ratio: numbe
   );
 }
 
-function TargetRow({ row, onOpen, coOwned = false }: { row: DashboardTarget; onOpen: () => void; coOwned?: boolean }) {
+function TargetRow({ row, onOpen, coOwned = false, selfId }: { row: DashboardTarget; onOpen: () => void; coOwned?: boolean; selfId?: string }) {
   const ratio = row.expectedPeriod > 0 ? row.doneVerified / row.expectedPeriod : null;
   const awaitFrac = row.expectedPeriod > 0 ? row.awaiting / row.expectedPeriod : 0;
   const cadence = row.oneTime
     ? (row.dueDate ? `${row.target} · due ${formatDay(row.dueDate)}` : `${row.target} · one-time`)
     : `${row.target} / ${FREQUENCY_LABEL[row.frequency].replace("per ", "")}`;
+  // On a co-owned row: the owner first, then the OTHER co-owners (not the person whose group this is).
   const withNames = coOwned
-    ? [row.ownerName ? `${row.ownerName.split(" ")[0]} (owner)` : null, row.coOwnerName, row.coOwner2Name].filter(Boolean).join(", ")
+    ? [
+        row.ownerName ? `${row.ownerName.split(" ")[0]} (owner)` : null,
+        row.coOwnerId !== selfId ? row.coOwnerName : null,
+        row.coOwner2Id !== selfId ? row.coOwner2Name : null,
+      ].filter(Boolean).join(", ")
     : [row.coOwnerName, row.coOwner2Name].filter(Boolean).join(", ");
   return (
     <div
