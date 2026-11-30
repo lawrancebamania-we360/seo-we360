@@ -96,10 +96,8 @@ export async function buildTargetsDigest(
     // A blank line between people, one target per line.
     const blocks = [...people.values()].map((ls) => [
       slackMention(ls[0].ownerName),
-      ...ls.map((l) => {
-        const co = l.coNames.filter(Boolean).map((n) => slackMention(n));
-        return `• ${l.text}${co.length ? ` _(with ${co.join(", ")})_` : ""}`;
-      }),
+      // TT-21: only the owner is mentioned - co-owners are never pinged.
+      ...ls.map((l) => `• ${l.text}`),
     ].join("\n"));
     return [`*${title}*`, ...blocks].join("\n\n");
   };

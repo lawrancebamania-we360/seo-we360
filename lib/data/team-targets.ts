@@ -113,7 +113,7 @@ export async function getTeamTargetsDashboard(
   let targets = ((targetsData ?? []) as unknown as TargetDb[]).filter((t) => clipToEffective(t, period));
   // Person filter: keep the targets that person owns or co-owns, so every tile,
   // chart and the burn-up all narrow to them.
-  if (personId) targets = targets.filter((t) => t.owner_id === personId || t.co_owner_id === personId);
+  if (personId) targets = targets.filter((t) => t.owner_id === personId || t.co_owner_id === personId || t.co_owner_2_id === personId);
   if (!targets.length) return empty(true);
   const targetIds = new Set(targets.map((t) => t.id));
 

@@ -75,14 +75,22 @@ export function TargetsTable({
     return (name: string) => firstName(name, (seen.get(name.trim().split(/\s+/)[0].toLowerCase())?.size ?? 1) > 1);
   }, [targets]);
 
+  // TT-20: a person's group lists the targets they own, then the ones they
+  // co-own (tagged). Totals and status count only the owned ones, so every
+  // target is still counted once - under its owner.
   const groups = useMemo(() => {
     const visible = targets.filter((t) => inFilter(t.status, filter));
-    const map = new Map<string, { key: string; name: string; rows: DashboardTarget[] }>();
-    for (const t of visible) {
-      const key = t.ownerId ?? "none";
-      const g = map.get(key) ?? { key, name: t.ownerName ?? "No owner", rows: [] };
-      g.rows.push(t);
+    const map = new Map<string, { key: string; name: string; rows: DashboardTarget[]; coRows: DashboardTarget[] }>();
+    const groupFor = (key: string, name: string) => {
+      const g = map.get(key) ?? { key, name, rows: [], coRows: [] };
       map.set(key, g);
+      return g;
+    };
+    for (const t of visible) groupFor(t.ownerId ?? "none", t.ownerName ?? "No owner").rows.push(t);
+    for (const t of visible) {
+      for (const [id, name] of [[t.coOwnerId, t.coOwnerName], [t.coOwner2Id, t.coOwner2Name]] as const) {
+        if (id && name && id !== t.ownerId) groupFor(id, name).coRows.push(t);
+      }
     }
     return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
   }, [targets, filter]);
@@ -161,7 +169,9 @@ export function TargetsTable({
                       <Avatar className="size-6 shrink-0"><AvatarFallback className="text-[9px]">{initials(g.name)}</AvatarFallback></Avatar>
                       <span className="shrink-0 text-sm font-semibold text-foreground">{nameFor(g.name)}</span>
                       <StatusChip status={gStatus} className="shrink-0" />
-                      <span className="truncate text-xs text-muted-foreground">{g.rows.length} target{g.rows.length === 1 ? "" : "s"}</span>
+                      <span className="truncate text-xs text-muted-foreground">
+                        {g.rows.length} target{g.rows.length === 1 ? "" : "s"}{g.coRows.length ? ` · co-owner on ${g.coRows.length}` : ""}
+                      </span>
                     </div>
                     <Num v={expected} />
                     <Num v={done} strong />
@@ -174,6 +184,9 @@ export function TargetsTable({
                   {/* Child target rows */}
                   {open && g.rows.map((row) => (
                     <TargetRow key={row.id} row={row} onOpen={() => setDrawer(row)} />
+                  ))}
+                  {open && g.coRows.map((row) => (
+                    <TargetRow key={`co-${row.id}`} row={row} coOwned onOpen={() => setDrawer(row)} />
                   ))}
                 </div>
               );
@@ -217,13 +230,15 @@ function ProgressCell({ ratio, awaitingFraction, strong, label }: { ratio: numbe
   );
 }
 
-function TargetRow({ row, onOpen }: { row: DashboardTarget; onOpen: () => void }) {
+function TargetRow({ row, onOpen, coOwned = false }: { row: DashboardTarget; onOpen: () => void; coOwned?: boolean }) {
   const ratio = row.expectedPeriod > 0 ? row.doneVerified / row.expectedPeriod : null;
   const awaitFrac = row.expectedPeriod > 0 ? row.awaiting / row.expectedPeriod : 0;
   const cadence = row.oneTime
     ? (row.dueDate ? `${row.target} · due ${formatDay(row.dueDate)}` : `${row.target} · one-time`)
     : `${row.target} / ${FREQUENCY_LABEL[row.frequency].replace("per ", "")}`;
-  const withNames = [row.coOwnerName, row.coOwner2Name].filter(Boolean).join(", ");
+  const withNames = coOwned
+    ? [row.ownerName ? `${row.ownerName.split(" ")[0]} (owner)` : null, row.coOwnerName, row.coOwner2Name].filter(Boolean).join(", ")
+    : [row.coOwnerName, row.coOwner2Name].filter(Boolean).join(", ");
   return (
     <div
       role="button" tabIndex={0} onClick={onOpen}
@@ -233,7 +248,15 @@ function TargetRow({ row, onOpen }: { row: DashboardTarget; onOpen: () => void }
     >
       <div className="relative min-w-0 pl-[46px]">
         <span className="absolute left-[11px] top-[-10px] bottom-[-10px] w-px bg-border" aria-hidden />
-        <div className="truncate text-[13px] font-medium text-foreground" title={row.task}>{row.task}</div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-[13px] font-medium text-foreground" title={row.task}>{row.task}</span>
+          {coOwned && (
+            <span className="shrink-0 rounded-full border border-[#5B45E0]/40 bg-[#5B45E0]/10 px-1.5 py-px text-[10px] font-semibold text-[#5B45E0] dark:text-[#7B62FF]"
+              title="You co-own this target. It counts under its owner.">
+              Co-owner
+            </span>
+          )}
+        </div>
         <div className="truncate text-[11px] text-muted-foreground">
           <span className="font-mono">{cadence}</span>{withNames && <span> · with {withNames}</span>}
         </div>
