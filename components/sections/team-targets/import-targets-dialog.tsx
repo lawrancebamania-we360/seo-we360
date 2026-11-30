@@ -25,7 +25,7 @@ type View = "paste" | "review";
 interface ReviewRow extends PreviewTargetRow { skip: boolean; owner: string; coOwner: string }
 
 // Controlled dialog (always open while mounted) so a parent menu can own it.
-export function ImportTargetsDialog({ projectId, members, onClose }: { projectId: string; members: MemberOption[]; onClose: () => void }) {
+export function ImportTargetsDialog({ projectId, members, onClose, month }: { projectId: string; members: MemberOption[]; onClose: () => void; month?: string }) {
   const router = useRouter();
   const [view, setView] = useState<View>("paste");
   const [text, setText] = useState("");
@@ -63,6 +63,7 @@ export function ImportTargetsDialog({ projectId, members, onClose }: { projectId
     setError(null);
     const r = await safely(commitTeamTargetsImport({
       project_id: projectId,
+      month,
       rows: importable.map((row) => ({
         task: row.task,
         owner_id: row.owner,

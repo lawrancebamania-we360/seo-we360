@@ -19,7 +19,8 @@ import { toExternalUrl, hostFromUrl } from "@/lib/url";
 import { matchMember, parseTargetPaste, targetKey, parseLogPaste, linkKey, normalizeLogDate, type SkippedLine } from "@/lib/team-targets/parse";
 import { isMissingTable, MIGRATION_NOTICE } from "@/lib/team-targets/db";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
-import { todayIst } from "@/lib/team-targets/week";
+import { addDays, todayIst } from "@/lib/team-targets/week";
+import { addMonths, isMonthKey, monthBounds, monthLabel } from "@/lib/team-targets/period";
 import type { TargetFrequency } from "@/lib/team-targets/types";
 
 type Result = { ok: boolean; error?: string };
@@ -70,13 +71,22 @@ async function loadMembers(): Promise<{ id: string; name: string }[]> {
   return (data ?? []) as { id: string; name: string }[];
 }
 
-interface ExistingTarget { id: string; task: string; owner_id: string | null; removed_at: string | null }
+interface ExistingTarget { id: string; task: string; owner_id: string | null; removed_at: string | null; effective_from?: string | null; effective_to?: string | null }
 
 async function loadExistingTargets(projectId: string): Promise<{ targets?: ExistingTarget[]; error?: string }> {
   const admin = createAdminClient();
-  const { data, error } = await admin.from("team_targets").select("id, task, owner_id, removed_at").eq("project_id", projectId);
-  if (error) return { error: isMissingTable(error) ? MIGRATION_NOTICE : "Could not read the existing targets." };
-  return { targets: (data ?? []) as ExistingTarget[] };
+  const sel = (cols: string) => admin.from("team_targets").select(cols).eq("project_id", projectId);
+  let res = await sel("id, task, owner_id, removed_at, effective_from, effective_to");
+  if (res.error && isMissingColumn(res.error.message)) res = await sel("id, task, owner_id, removed_at");
+  if (res.error) return { error: isMissingTable(res.error) ? MIGRATION_NOTICE : "Could not read the existing targets." };
+  return { targets: (res.data ?? []) as unknown as ExistingTarget[] };
+}
+
+/** TT-27: does a version's in-effect range overlap [from, to]? (null = open) */
+function overlaps(t: { effective_from?: string | null; effective_to?: string | null }, r: { from: string | null; to: string | null }): boolean {
+  const startsBeforeEnd = !r.to || !t.effective_from || t.effective_from <= r.to;
+  const endsAfterStart = !r.from || !t.effective_to || t.effective_to >= r.from;
+  return startsBeforeEnd && endsAfterStart;
 }
 
 function indexTargets(targets: ExistingTarget[]): Map<string, ExistingTarget> {
@@ -161,6 +171,8 @@ const TargetFields = {
 
 const CommitInput = z.object({
   project_id: ID,
+  /** TT-27: match and add rows in this month only (YYYY-MM). */
+  month: z.string().refine(isMonthKey, "Pick a month.").optional(),
   rows: z.array(z.object(TargetFields)).min(1, "There is nothing to import.").max(500, "Import at most 500 rows at a time."),
 });
 
@@ -176,13 +188,16 @@ export interface CommitTeamTargetsResult {
 export async function commitTeamTargetsImport(input: z.infer<typeof CommitInput>): Promise<CommitTeamTargetsResult> {
   const parsed = CommitInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
-  const { project_id, rows } = parsed.data;
+  const { project_id, rows, month } = parsed.data;
   const auth = await authorizeAdmin(project_id);
   if ("error" in auth) return { ok: false, error: auth.error };
 
   const existing = await loadExistingTargets(project_id);
   if (existing.error) return { ok: false, error: existing.error };
-  const index = indexTargets(existing.targets ?? []);
+  // TT-27: with a month, only that month's versions are matched, and new rows start that month.
+  const mb = month ? monthBounds(month) : null;
+  const inMonth = (t: ExistingTarget) => !mb || (!t.removed_at && overlaps(t, { from: mb.start, to: mb.end }));
+  const index = indexTargets((existing.targets ?? []).filter(inMonth));
   const memberIds = new Set((await loadMembers()).map((m) => m.id));
 
   const admin = createAdminClient();
@@ -203,7 +218,7 @@ export async function commitTeamTargetsImport(input: z.infer<typeof CommitInput>
       if (found.removed_at) { restored++; found.removed_at = null; } else updated++;
     } else {
       const { data, error } = await admin.from("team_targets")
-        .insert({ project_id, task: row.task, owner_id: row.owner_id, co_owner_id: coOwner, target: row.target, frequency: row.frequency, created_by: auth.actor.userId })
+        .insert({ project_id, task: row.task, owner_id: row.owner_id, co_owner_id: coOwner, target: row.target, frequency: row.frequency, created_by: auth.actor.userId, ...(mb ? { effective_from: mb.start } : {}) })
         .select("id").single();
       if (error || !data) { skipped++; continue; }
       index.set(key, { id: (data as { id: string }).id, task: row.task, owner_id: row.owner_id, removed_at: null });
@@ -226,14 +241,17 @@ const SaveInput = z.object({
   one_time: z.boolean().optional(),
   due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-11-30.").nullable().optional(),
   detail: z.string().trim().max(2000, "The detail note is too long (2000 characters at most).").nullable().optional(),
+  /** TT-27: the month being managed (YYYY-MM). Changes apply from this month on; earlier months keep theirs. */
+  month: z.string().refine(isMonthKey, "Pick a month.").optional(),
 });
 
 export async function saveTeamTarget(input: z.infer<typeof SaveInput>): Promise<Result> {
   const parsed = SaveInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
-  const { project_id, id, task, owner_id, co_owner_id, target, frequency, co_owner_2_id, one_time, due_date, detail } = parsed.data;
+  const { project_id, id, task, owner_id, co_owner_id, target, frequency, co_owner_2_id, one_time, due_date, detail, month } = parsed.data;
   const auth = await authorizeAdmin(project_id);
   if ("error" in auth) return { ok: false, error: auth.error };
+  if (month) return saveForMonth(auth.actor, parsed.data as SaveForMonth);
 
   const memberIds = new Set((await loadMembers()).map((m) => m.id));
   const coOwner = co_owner_id && co_owner_id !== owner_id ? co_owner_id : null;
@@ -280,6 +298,8 @@ export async function saveTeamTarget(input: z.infer<typeof SaveInput>): Promise<
 const RemoveInput = z.object({
   project_id: ID,
   target_id: ID,
+  /** TT-27: remove from this month on (YYYY-MM); earlier months keep it. */
+  month: z.string().refine(isMonthKey, "Pick a month.").optional(),
 });
 
 // Hides the target. Every number reported against it stays in the database, and
@@ -287,11 +307,27 @@ const RemoveInput = z.object({
 export async function removeTeamTarget(input: z.infer<typeof RemoveInput>): Promise<Result> {
   const parsed = RemoveInput.safeParse(input);
   if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
-  const { project_id, target_id } = parsed.data;
+  const { project_id, target_id, month } = parsed.data;
   const auth = await authorizeAdmin(project_id);
   if ("error" in auth) return { ok: false, error: auth.error };
 
   const admin = createAdminClient();
+  if (month) {
+    // In effect before this month: end it the day before, so past months keep it.
+    const ms = monthBounds(month).start;
+    const { data: row, error: rErr } = await admin.from("team_targets").select("id, effective_from, removed_at")
+      .eq("id", target_id).eq("project_id", project_id).maybeSingle();
+    if (rErr) return { ok: false, error: isMissingTable(rErr) ? MIGRATION_NOTICE : "Could not remove that target." };
+    const r0 = row as { id: string; effective_from: string | null; removed_at: string | null } | null;
+    if (!r0 || r0.removed_at) return { ok: false, error: "That target was not found." };
+    if (!r0.effective_from || r0.effective_from < ms) {
+      const { error: uErr } = await admin.from("team_targets").update({ effective_to: addDays(ms, -1), updated_at: new Date().toISOString() })
+        .eq("id", target_id).eq("project_id", project_id);
+      if (uErr) return { ok: false, error: "Could not remove that target." };
+      revalidatePath(PAGE);
+      return { ok: true };
+    }
+  }
   const { data, error } = await admin.from("team_targets")
     .update({ removed_at: new Date().toISOString() }).eq("id", target_id).eq("project_id", project_id).select("id");
   if (error) return { ok: false, error: isMissingTable(error) ? MIGRATION_NOTICE : "Could not remove that target." };
@@ -299,6 +335,164 @@ export async function removeTeamTarget(input: z.infer<typeof RemoveInput>): Prom
 
   revalidatePath(PAGE);
   return { ok: true };
+}
+
+// ---- TT-27: managing targets month by month ----------------------------
+//
+// A target row is one VERSION, in effect from effective_from to effective_to
+// (null = open). Changing or removing a target "from month M" never touches the
+// months before M: a version that started earlier is ended the day before M and
+// a new version starts on M - its logs dated M or later move with it.
+
+type SaveForMonth = z.infer<typeof SaveInput> & { month: string };
+
+interface FullTarget {
+  id: string; project_id: string; task: string; owner_id: string | null; co_owner_id: string | null; co_owner_2_id: string | null;
+  target: number; frequency: TargetFrequency; log_mode: "link" | "count"; is_volume: boolean;
+  one_time: boolean; due_date: string | null; detail: string | null;
+  effective_from: string | null; effective_to: string | null; removed_at: string | null;
+}
+const FULL_COLS = "id, project_id, task, owner_id, co_owner_id, co_owner_2_id, target, frequency, log_mode, is_volume, one_time, due_date, detail, effective_from, effective_to, removed_at";
+
+type Patch = Partial<Pick<FullTarget, "task" | "owner_id" | "co_owner_id" | "co_owner_2_id" | "target" | "frequency" | "one_time" | "due_date" | "detail">>;
+const PATCH_KEYS = ["task", "owner_id", "co_owner_id", "co_owner_2_id", "target", "frequency", "one_time", "due_date", "detail"] as const;
+const changes = (t: FullTarget, p: Patch) => PATCH_KEYS.some((k) => p[k] !== undefined && (p[k] ?? null) !== (t[k] ?? null));
+
+/**
+ * Start a new version of `t` on `from` with `patch` applied; the old one ends
+ * the day before. Logs dated `from` or later move to the new version.
+ */
+async function splitVersion(admin: ReturnType<typeof createAdminClient>, t: FullTarget, from: string, patch: Patch, actorId: string): Promise<string | null> {
+  const { id: _id, removed_at: _r, ...copy } = t;
+  void _id; void _r;
+  const { data: created, error } = await admin.from("team_targets")
+    .insert({ ...copy, ...patch, effective_from: from, effective_to: t.effective_to, created_by: actorId })
+    .select("id").single();
+  if (error || !created) return null;
+  const newId = (created as { id: string }).id;
+  const { error: eErr } = await admin.from("team_targets")
+    .update({ effective_to: addDays(from, -1), updated_at: new Date().toISOString() }).eq("id", t.id);
+  if (eErr) { await admin.from("team_targets").delete().eq("id", newId); return null; }
+  await admin.from("team_target_logs").update({ target_id: newId }).eq("target_id", t.id).gte("log_date", from);
+  return newId;
+}
+
+async function saveForMonth(actor: Actor, input: SaveForMonth): Promise<Result> {
+  const { project_id, id, task, owner_id, co_owner_id, target, frequency, co_owner_2_id, one_time, due_date, detail, month } = input;
+  const ms = monthBounds(month).start;
+  const memberIds = new Set((await loadMembers()).map((m) => m.id));
+  const coOwner = co_owner_id && co_owner_id !== owner_id ? co_owner_id : null;
+  const coOwner2 = co_owner_2_id && co_owner_2_id !== owner_id && co_owner_2_id !== coOwner ? co_owner_2_id : null;
+  if (!memberIds.has(owner_id)) return { ok: false, error: "Pick an owner from the team." };
+  if (coOwner && !memberIds.has(coOwner)) return { ok: false, error: "Pick a co-owner from the team, or leave it empty." };
+  if (coOwner2 && !memberIds.has(coOwner2)) return { ok: false, error: "Pick a second co-owner from the team, or leave it empty." };
+  const patch: Patch = {
+    task, owner_id, co_owner_id: coOwner, co_owner_2_id: coOwner2, target, frequency,
+    one_time: !!one_time, due_date: one_time && due_date ? due_date : null, detail: detail?.trim() || null,
+  };
+
+  const admin = createAdminClient();
+  const { data: allData, error: aErr } = await admin.from("team_targets").select(FULL_COLS).eq("project_id", project_id).is("removed_at", null);
+  if (aErr) return { ok: false, error: isMissingTable(aErr) ? MIGRATION_NOTICE : "Could not read the existing targets. Has the Dec 1 database update been applied?" };
+  const all = (allData ?? []) as unknown as FullTarget[];
+  const row = id ? all.find((t) => t.id === id) : undefined;
+  if (id && !row) return { ok: false, error: "That target was not found." };
+
+  // The range the saved version will cover.
+  const split = !!row && (!row.effective_from || row.effective_from < ms);
+  const range = !row ? { from: ms, to: null } : split ? { from: ms, to: row.effective_to } : { from: row.effective_from, to: row.effective_to };
+  const key = targetKey(task, owner_id);
+  const clash = all.find((t) => t.id !== id && t.owner_id && targetKey(t.task, t.owner_id) === key && overlaps(t, range));
+  if (clash) return { ok: false, error: `That person already has "${task}" in ${monthLabel(month)}. Edit that one instead.` };
+
+  const now = new Date().toISOString();
+  if (!row) {
+    const { error } = await admin.from("team_targets").insert({ project_id, ...patch, created_by: actor.userId, effective_from: ms });
+    if (error) return { ok: false, error: "Could not save that target." };
+  } else if (!changes(row, patch)) {
+    return { ok: true };
+  } else if (split) {
+    if (!(await splitVersion(admin, row, ms, patch, actor.userId))) return { ok: false, error: "Could not save that target." };
+  } else {
+    const { error } = await admin.from("team_targets").update({ ...patch, updated_at: now }).eq("id", row.id).eq("project_id", project_id);
+    if (error) return { ok: false, error: "Could not save that target." };
+  }
+  revalidatePath(PAGE);
+  return { ok: true };
+}
+
+const NextMonthInput = z.object({
+  project_id: ID,
+  /** The month being copied FROM (YYYY-MM); targets are set up for the month after it. */
+  month: z.string().refine(isMonthKey, "Pick a month."),
+  rows: z.array(z.object({
+    source_id: ID,
+    keep: z.boolean(),
+    task: TargetFields.task,
+    target: TargetFields.target,
+    frequency: TargetFields.frequency,
+    one_time: z.boolean(),
+    due_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use a date like 2026-12-31.").nullable(),
+    detail: z.string().trim().max(2000, "The detail note is too long (2000 characters at most).").nullable(),
+  })).max(500, "Too many rows."),
+});
+
+export interface NextMonthResult { ok: boolean; error?: string; carried?: number; changed?: number; added?: number; dropped?: number; skipped?: number }
+
+/**
+ * TT-27: set up next month from this month's targets. Kept + unchanged targets
+ * that already run on simply carry over; kept + edited ones get a new version
+ * from the 1st; ones that ended this month are copied; dropped ones end on the
+ * last day of this month. A task the person already has next month is skipped.
+ */
+export async function copyTargetsToNextMonth(input: z.infer<typeof NextMonthInput>): Promise<NextMonthResult> {
+  const parsed = NextMonthInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: firstIssue(parsed.error) };
+  const { project_id, month, rows } = parsed.data;
+  const auth = await authorizeAdmin(project_id);
+  if ("error" in auth) return { ok: false, error: auth.error };
+
+  const me = monthBounds(month).end;
+  const ns = monthBounds(addMonths(month, 1)).start;
+  const admin = createAdminClient();
+  const { data: allData, error: aErr } = await admin.from("team_targets").select(FULL_COLS).eq("project_id", project_id).is("removed_at", null);
+  if (aErr) return { ok: false, error: isMissingTable(aErr) ? MIGRATION_NOTICE : "Could not read the existing targets." };
+  const all = (allData ?? []) as unknown as FullTarget[];
+  const byId = new Map(all.map((t) => [t.id, t]));
+
+  let carried = 0, changed = 0, added = 0, dropped = 0, skipped = 0;
+  for (const r of rows) {
+    const src = byId.get(r.source_id);
+    if (!src || !overlaps(src, { from: me, to: me })) { skipped++; continue; }
+    const runsOn = !src.effective_to || src.effective_to > me;
+    if (!r.keep) {
+      if (runsOn) {
+        const { error } = await admin.from("team_targets").update({ effective_to: me, updated_at: new Date().toISOString() }).eq("id", src.id);
+        if (error) { skipped++; continue; }
+      }
+      dropped++;
+      continue;
+    }
+    const patch: Patch = {
+      task: r.task, target: r.target, frequency: r.frequency, one_time: r.one_time,
+      due_date: r.one_time ? r.due_date : null, detail: r.detail?.trim() || null,
+    };
+    const key = src.owner_id ? targetKey(r.task, src.owner_id) : null;
+    const taken = key && all.some((t) => t.id !== src.id && t.owner_id && targetKey(t.task, t.owner_id) === key && overlaps(t, { from: ns, to: null }));
+    if (taken) { skipped++; continue; }
+    if (runsOn && !changes(src, patch)) { carried++; continue; }
+    if (runsOn) {
+      if (await splitVersion(admin, src, ns, patch, auth.actor.userId)) changed++; else skipped++;
+      continue;
+    }
+    const { id: _id, removed_at: _r, ...copy } = src;
+    void _id; void _r;
+    const { error } = await admin.from("team_targets")
+      .insert({ ...copy, ...patch, effective_from: ns, effective_to: null, created_by: auth.actor.userId });
+    if (error) skipped++; else added++;
+  }
+  revalidatePath(PAGE);
+  return { ok: true, carried, changed, added, dropped, skipped };
 }
 
 // ---- Logging an achievement (one by one, or bulk) ----------------------

@@ -42,6 +42,46 @@ function lastDayOfMonth(y: number, m: number): string {
   return ymd(y, m, daysInMonth(y, m));
 }
 
+// ---- TT-26: the board is viewed one whole month at a time -----------------
+
+const MONTH_KEY = /^\d{4}-(0[1-9]|1[0-2])$/;
+export const isMonthKey = (v: string | null | undefined): v is string => !!v && MONTH_KEY.test(v);
+
+/** "2026-12" shifted by n months. */
+export function addMonths(key: string, n: number): string {
+  const [y, m] = key.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+export function monthLabel(key: string): string {
+  const [y, m] = key.split("-").map(Number);
+  return `${MONTHS[m - 1]} ${y}`;
+}
+export function monthBounds(key: string): { start: string; end: string } {
+  const [y, m] = key.split("-").map(Number);
+  return { start: ymd(y, m - 1, 1), end: lastDayOfMonth(y, m - 1) };
+}
+export function currentMonthKey(now: Date = new Date()): string {
+  return todayIst(now).slice(0, 7);
+}
+
+/**
+ * The month a dashboard URL asks for: ?month=YYYY-MM, else what an old link's
+ * period/start meant (a custom range shows the month it starts in), else this month.
+ */
+export function monthFromParams(sp: { month?: string; period?: string; start?: string }, now: Date = new Date()): string {
+  if (isMonthKey(sp.month)) return sp.month;
+  if (sp.period === "custom" && isIsoDate(sp.start)) return sp.start.slice(0, 7);
+  if (sp.period === "last_month") return addMonths(currentMonthKey(now), -1);
+  return currentMonthKey(now);
+}
+
+/** One whole month as a Period. */
+export function monthPeriod(key: string, now: Date = new Date()): Period {
+  const { start, end } = monthBounds(key);
+  return { key: key === currentMonthKey(now) ? "this_month" : "custom", start, end, label: monthLabel(key) };
+}
+
 /** Resolve a preset (or a custom start/end) into a concrete, labelled window. */
 export function resolvePeriod(key: string, customStart?: string, customEnd?: string, now: Date = new Date()): Period {
   const today = todayIst(now);

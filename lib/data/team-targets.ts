@@ -27,7 +27,7 @@ import type { RankingPost } from "@/lib/team-targets/types";
 import { linkKey } from "@/lib/team-targets/parse";
 import type {
   TargetFrequency, LogVerification, LogMode, TargetLog, DashboardTarget,
-  PersonRollup, BurnupPoint, DashboardTotals, TeamTargetsDashboard, LoggableTarget,
+  PersonRollup, BurnupPoint, DashboardTotals, TeamTargetsDashboard, LoggableTarget, ManageTarget,
 } from "@/lib/team-targets/types";
 
 // The DTOs live in the (client-safe) types module so client components can
@@ -275,13 +275,48 @@ export async function getLoggableTargets(projectId: string, userId: string, isAd
     effective_from?: string | null; effective_to?: string | null;
   }[]).filter((r) => (!r.effective_from || r.effective_from <= today) && (!r.effective_to || r.effective_to >= today));
   const mine = isAdmin ? rows : rows.filter((r) => r.owner_id === userId || r.co_owner_id === userId || r.co_owner_2_id === userId);
-  const ids = [...new Set(mine.map((r) => r.owner_id).filter((x): x is string => !!x))];
+  const ids = [...new Set(mine.flatMap((r) => [r.owner_id, r.co_owner_id, r.co_owner_2_id]).filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   if (ids.length) {
     const { data: profs } = await supabase.from("profiles").select("id, name").in("id", ids);
     for (const p of (profs ?? []) as { id: string; name: string }[]) names.set(p.id, p.name);
   }
-  return mine.map((r) => ({ id: r.id, task: r.task, ownerName: r.owner_id ? names.get(r.owner_id) ?? null : null, logMode: r.log_mode }));
+  // TT-28: owner + co-owners, so the log dialog can pick a person, then their tasks.
+  return mine.map((r) => ({
+    id: r.id, task: r.task, ownerId: r.owner_id, ownerName: r.owner_id ? names.get(r.owner_id) ?? null : null, logMode: r.log_mode,
+    coOwners: [r.co_owner_id, r.co_owner_2_id].filter((x): x is string => !!x && x !== r.owner_id).map((id) => ({ id, name: names.get(id) ?? "Someone" })),
+  }));
+}
+
+/** TT-27: every live target version (all months), for the admin Manage targets dialog. */
+export async function getManageTargets(projectId: string): Promise<ManageTarget[]> {
+  const supabase = await createClient();
+  const sel = (cols: string) => supabase.from("team_targets").select(cols)
+    .eq("project_id", projectId).is("removed_at", null).order("task");
+  let res = await sel("id, task, owner_id, co_owner_id, co_owner_2_id, target, frequency, one_time, due_date, detail, log_mode, effective_from, effective_to");
+  if (res.error && isMissingColumn(res.error.message)) res = await sel("id, task, owner_id, co_owner_id, target, frequency, log_mode");
+  if (res.error || !res.data) return [];
+  type Row = {
+    id: string; task: string; owner_id: string | null; co_owner_id: string | null; co_owner_2_id?: string | null;
+    target: number; frequency: TargetFrequency; one_time?: boolean | null; due_date?: string | null; detail?: string | null;
+    log_mode: LogMode; effective_from?: string | null; effective_to?: string | null;
+  };
+  const rows = res.data as unknown as Row[];
+  const ids = [...new Set(rows.flatMap((r) => [r.owner_id, r.co_owner_id, r.co_owner_2_id]).filter((x): x is string => !!x))];
+  const names = new Map<string, string>();
+  if (ids.length) {
+    const { data: profs } = await supabase.from("profiles").select("id, name").in("id", ids);
+    for (const p of (profs ?? []) as { id: string; name: string }[]) names.set(p.id, p.name);
+  }
+  const nm = (id: string | null | undefined) => (id ? names.get(id) ?? null : null);
+  return rows.map((r) => ({
+    id: r.id, task: r.task,
+    ownerId: r.owner_id, ownerName: nm(r.owner_id),
+    coOwnerId: r.co_owner_id, coOwnerName: nm(r.co_owner_id),
+    coOwner2Id: r.co_owner_2_id ?? null, coOwner2Name: nm(r.co_owner_2_id),
+    target: r.target, frequency: r.frequency, oneTime: !!r.one_time, dueDate: r.due_date ?? null, detail: r.detail ?? null,
+    logMode: r.log_mode, effectiveFrom: r.effective_from ?? null, effectiveTo: r.effective_to ?? null,
+  }));
 }
 
 // Cumulative team completion (mean of per-target capped completion) vs the ideal

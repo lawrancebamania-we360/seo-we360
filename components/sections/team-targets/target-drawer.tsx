@@ -37,7 +37,7 @@ export function TargetDrawer({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   if (!target) return null;
-  const canLog = isAdmin || target.ownerId === currentUserId || target.coOwnerId === currentUserId;
+  const canLog = isAdmin || target.ownerId === currentUserId || target.coOwnerId === currentUserId || target.coOwner2Id === currentUserId;
   const logs = target.logs.slice().sort((a, b) => (NEEDS_FIRST[a.status] ?? 5) - (NEEDS_FIRST[b.status] ?? 5));
 
   const run = async (id: string, fn: () => Promise<{ ok: boolean; error?: string }>, okMsg: string) => {
@@ -78,7 +78,11 @@ export function TargetDrawer({
           <div className="px-4 pb-3">
             <AddLogDialog
               projectId={projectId}
-              targets={[{ id: target.id, task: target.task, ownerName: target.ownerName, logMode: target.logMode }]}
+              targets={[{
+                id: target.id, task: target.task, ownerId: target.ownerId, ownerName: target.ownerName, logMode: target.logMode,
+                coOwners: [[target.coOwnerId, target.coOwnerName], [target.coOwner2Id, target.coOwner2Name]]
+                  .filter((c): c is [string, string] => !!c[0]).map(([id, name]) => ({ id, name: name ?? "Someone" })),
+              }]}
               defaultTargetId={target.id}
               triggerLabel="Log a task"
               triggerVariant="outline"

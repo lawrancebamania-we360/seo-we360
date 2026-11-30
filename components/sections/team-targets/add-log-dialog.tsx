@@ -1,11 +1,12 @@
 "use client";
 
-// Team Targets: "+ Add" - log one achievement (a link, or a quantity for the
-// count tasks), with a "Bulk import" link inside that pastes many rows and shows
-// a review step before saving. Same two-step shape as Backlink Submissions. New
-// link logs are handed to the background AI checker.
+// Team Targets: "Log a task" - pick the person, then tick one or more of their
+// tasks (TT-28: owned + co-owned), and log one link (or a quantity for the count
+// tasks) against each. A "Bulk import" link inside pastes many rows and shows a
+// review step before saving.
 
 import { useMemo, useState } from "react";
+import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { ArrowLeft, Loader2, Plus } from "lucide-react";
@@ -28,10 +29,12 @@ interface ReviewRow extends PreviewLogRow { skip: boolean }
 const todayLocal = () => new Date().toLocaleDateString("en-CA");
 
 export function AddLogDialog({
-  projectId, targets, defaultTargetId, triggerLabel = "Log a task", triggerVariant = "brand", triggerClassName,
+  projectId, targets, defaultTargetId, triggerLabel = "Log a task", triggerVariant = "brand", triggerClassName, currentUserId,
 }: {
   projectId: string;
   targets: LoggableTarget[];
+  /** Preselects this person when they have tasks (people logging their own work). */
+  currentUserId?: string;
   /** Preselect this target (used when opened from a target's drawer). */
   defaultTargetId?: string;
   triggerLabel?: string;
@@ -44,8 +47,26 @@ export function AddLogDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // TT-28: everyone who owns or co-owns a loggable task, and each one's tasks.
+  const people = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const t of targets) {
+      if (t.ownerId) names.set(t.ownerId, t.ownerName ?? "Someone");
+      for (const c of t.coOwners ?? []) names.set(c.id, c.name);
+    }
+    return [...names.entries()].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
+  }, [targets]);
+  const defaultPerson = () => {
+    const d = defaultTargetId ? targets.find((t) => t.id === defaultTargetId) : undefined;
+    if (d?.ownerId) return d.ownerId;
+    if (currentUserId && people.some((p) => p.id === currentUserId)) return currentUserId;
+    return people.length === 1 ? people[0].id : "";
+  };
+
   // single form
-  const [targetId, setTargetId] = useState(defaultTargetId ?? "");
+  const [personId, setPersonId] = useState(defaultPerson);
+  const [picked, setPicked] = useState<string[]>(defaultTargetId ? [defaultTargetId] : []);
+  const [failures, setFailures] = useState<{ task: string; error: string }[]>([]);
   const [date, setDate] = useState(todayLocal());
   const [link, setLink] = useState("");
   const [quantity, setQuantity] = useState("");
@@ -56,33 +77,60 @@ export function AddLogDialog({
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [options, setOptions] = useState<LogTargetOption[]>([]);
 
-  const selected = useMemo(() => targets.find((t) => t.id === targetId), [targets, targetId]);
-  const isCount = selected?.logMode === "count";
-  const targetItems = targets.map((t) => ({ value: t.id, label: t.ownerName ? `${t.task} - ${t.ownerName}` : t.task }));
+  // Untagged tasks have no owner info (older callers): list them for everyone.
+  const personTasks = useMemo(() => {
+    const own = targets.filter((t) => !t.ownerId || t.ownerId === personId).sort((a, b) => a.task.localeCompare(b.task));
+    const co = targets.filter((t) => t.ownerId && t.ownerId !== personId && (t.coOwners ?? []).some((c) => c.id === personId))
+      .sort((a, b) => a.task.localeCompare(b.task));
+    return [...own.map((t) => ({ t, co: false })), ...co.map((t) => ({ t, co: true }))];
+  }, [targets, personId]);
+  const selectedTargets = targets.filter((t) => picked.includes(t.id));
+  const hasLink = selectedTargets.some((t) => t.logMode !== "count");
+  const hasCount = selectedTargets.some((t) => t.logMode === "count");
+  const personItems = people.map((p) => ({ value: p.id, label: p.name }));
+  const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...new Set([...p, id])] : p.filter((x) => x !== id)));
 
   const reset = () => {
-    setView("form"); setError(null); setTargetId(defaultTargetId ?? ""); setDate(todayLocal());
+    setView("form"); setError(null); setPersonId(defaultPerson()); setPicked(defaultTargetId ? [defaultTargetId] : []); setFailures([]); setDate(todayLocal());
     setLink(""); setQuantity(""); setNote(""); setText(""); setRows([]); setOptions([]);
   };
   const allowBulk = targets.length > 1;  // bulk is pointless when logging one known target
   const close = () => { if (!busy) { setOpen(false); reset(); } };
 
-  const formValid = targetId && date && (isCount ? /^\d+$/.test(quantity.trim()) && Number(quantity) > 0 : link.trim().length > 0);
+  const formValid = picked.length > 0 && date
+    && (!hasCount || (/^\d+$/.test(quantity.trim()) && Number(quantity) > 0))
+    && (!hasLink || link.trim().length > 0);
 
+  // One log per ticked task, same link / date / note. Tasks that fail stay
+  // ticked with their reason; the rest are done.
   const submitOne = async () => {
     if (!formValid || busy) return;
-    setBusy(true); setError(null);
-    const r = await safely(addTeamTargetLog({
-      project_id: projectId, target_id: targetId, log_date: date,
-      link: link.trim() || undefined,
-      quantity: isCount ? Number(quantity.trim()) : undefined,
-      note: note.trim() || undefined,
-    }));
+    setBusy(true); setError(null); setFailures([]);
+    const failed: { id: string; task: string; error: string }[] = [];
+    let done = 0;
+    for (const t of selectedTargets) {
+      const isCount = t.logMode === "count";
+      const r = await safely(addTeamTargetLog({
+        project_id: projectId, target_id: t.id, log_date: date,
+        link: link.trim() || undefined,
+        quantity: isCount ? Number(quantity.trim()) : undefined,
+        note: note.trim() || undefined,
+      }));
+      if (r.ok) {
+        done++;
+        if (r.checkable && r.logId) dispatchVerify({ projectId, logIds: [r.logId] });
+      } else failed.push({ id: t.id, task: t.task, error: r.error ?? "Could not save that." });
+    }
     setBusy(false);
-    if (!r.ok) { setError(r.error ?? "Could not save that."); return; }
-    if (r.checkable && r.logId) dispatchVerify({ projectId, logIds: [r.logId] });
-    toast.success(isCount ? "Logged." : "Logged. Checking the link now.");
-    setOpen(false); reset(); router.refresh();
+    if (done) router.refresh();
+    if (failed.length) {
+      setPicked(failed.map((f) => f.id));
+      setFailures(failed);
+      if (done) toast.success(`Logged to ${done} task${done === 1 ? "" : "s"}.`);
+      return;
+    }
+    toast.success(done === 1 ? "Logged." : `Logged to ${done} tasks.`);
+    setOpen(false); reset();
   };
 
   const runPreview = async () => {
@@ -124,33 +172,58 @@ export function AddLogDialog({
             <>
               <DialogHeader>
                 <DialogTitle>Log what you did</DialogTitle>
-                <DialogDescription>Pick the task and paste the link to your work. It gets an AI check automatically.</DialogDescription>
+                <DialogDescription>Pick the person, tick the tasks this work counts for, and paste the link. It counts on each task you tick.</DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
-                <Field label="Task">
-                  <Combobox items={targetItems} value={targetId} onValueChange={(v) => { setTargetId(v); setError(null); }} placeholder="Pick a task" searchPlaceholder="Search tasks" className="h-9 w-full" />
-                </Field>
+                {people.length > 1 && (
+                  <Field label="Person">
+                    <Combobox items={personItems} value={personId} onValueChange={(v) => { setPersonId(v); setPicked([]); setFailures([]); setError(null); }}
+                      placeholder="Pick a person" searchPlaceholder="Search people" className="h-9 w-full" />
+                  </Field>
+                )}
+                {(personId || people.length <= 1) && (
+                  <Field label={`Tasks${picked.length ? ` · ${picked.length} picked` : ""}`}>
+                    {personTasks.length === 0 ? (
+                      <p className="rounded-md border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">No tasks to log for this person right now.</p>
+                    ) : (
+                      <ul className="max-h-[220px] divide-y divide-border/60 overflow-y-auto rounded-md border border-border">
+                        {personTasks.map(({ t, co }) => {
+                          const on = picked.includes(t.id);
+                          return (
+                            <li key={t.id}>
+                              <label className={cn("flex cursor-pointer items-center gap-2.5 px-2.5 py-2 text-[13px] hover:bg-muted/50", on && "bg-[#5B45E0]/5")}>
+                                <Checkbox checked={on} onCheckedChange={(v) => { toggle(t.id, !!v); setError(null); }} />
+                                <span className="min-w-0 flex-1 truncate text-foreground" title={t.task}>{t.task}</span>
+                                {co && <span className="shrink-0 rounded-full border border-border bg-muted/50 px-1.5 text-[10px] font-semibold text-muted-foreground" title={`Owned by ${t.ownerName ?? "someone else"}`}>Co-owner</span>}
+                                {t.logMode === "count" && <span className="shrink-0 text-[10.5px] text-muted-foreground">count</span>}
+                              </label>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </Field>
+                )}
                 <Field label="Date">
                   <Input type="date" max={todayLocal()} value={date} onChange={(e) => setDate(e.target.value)} className="h-9" />
                 </Field>
-                {isCount ? (
-                  <>
-                    <Field label="How many">
-                      <Input type="number" inputMode="numeric" min={1} step={1} value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="e.g. 120" className="h-9" />
-                    </Field>
-                    <Field label="Proof link (optional)">
-                      <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Sheet or folder link" className="h-9" />
-                    </Field>
-                  </>
-                ) : (
-                  <Field label="Link">
-                    <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://..." className="h-9" autoFocus />
+                {hasCount && (
+                  <Field label={hasLink ? "How many (for the count tasks)" : "How many"}>
+                    <Input type="number" inputMode="numeric" min={1} step={1} value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="e.g. 120" className="h-9" />
                   </Field>
                 )}
+                <Field label={hasLink ? "Link" : "Proof link (optional)"}>
+                  <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder={hasLink ? "https://..." : "Sheet or folder link"} className="h-9" />
+                </Field>
                 <Field label="Note (optional)">
                   <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
                 </Field>
-                <p className="text-[11px] text-muted-foreground">Counts toward the target as soon as you log it.</p>
+                <p className="text-[11px] text-muted-foreground">Counts toward each ticked task as soon as you log it.</p>
+                {failures.length > 0 && (
+                  <ul className="space-y-0.5 text-xs text-error-600">
+                    {failures.map((f) => <li key={f.task}><span className="font-medium">{f.task}:</span> {f.error}</li>)}
+                  </ul>
+                )}
                 {error && <p className="text-xs text-error-600">{error}</p>}
               </div>
               <DialogFooter className={allowBulk ? "sm:justify-between" : undefined}>
@@ -158,7 +231,7 @@ export function AddLogDialog({
                 <div className="flex items-center gap-2">
                   <Button variant="ghost" onClick={close} disabled={busy}>Cancel</Button>
                   <Button variant="brand" onClick={submitOne} disabled={!formValid || busy} className="gap-1.5">
-                    {busy && <Loader2 className="size-3.5 animate-spin" />} Log
+                    {busy && <Loader2 className="size-3.5 animate-spin" />} {picked.length > 1 ? `Log to ${picked.length} tasks` : "Log"}
                   </Button>
                 </div>
               </DialogFooter>

@@ -17,6 +17,7 @@ import { removeTeamTarget, saveTeamTarget } from "@/lib/actions/team-targets";
 import { safely } from "@/lib/team-targets/safely";
 import type { DashboardTarget } from "@/lib/team-targets/types";
 import type { TargetFrequency } from "@/lib/team-targets/types";
+import { monthLabel } from "@/lib/team-targets/period";
 
 // The fields the add/edit/remove dialogs need; DashboardTarget is a superset.
 type TargetRow = Pick<DashboardTarget, "id" | "task" | "ownerId" | "coOwnerId" | "coOwner2Id" | "target" | "frequency" | "ownerName" | "oneTime" | "dueDate" | "detail">;
@@ -31,17 +32,21 @@ const FREQUENCY_ITEMS: { value: TargetFrequency; label: string }[] = [
 ];
 
 export function TargetFormDialog({
-  projectId, members, target, onClose,
+  projectId, members, target, onClose, month, defaultOwnerId,
 }: {
   projectId: string;
   members: MemberOption[];
   /** The target being edited; omit to add a new one. */
   target?: TargetRow;
   onClose: () => void;
+  /** TT-27: the month being managed (YYYY-MM): the change applies from this month on. */
+  month?: string;
+  /** Preselect the owner when adding from a person's list. */
+  defaultOwnerId?: string;
 }) {
   const router = useRouter();
   const [task, setTask] = useState(target?.task ?? "");
-  const [ownerId, setOwnerId] = useState(target?.ownerId ?? "");
+  const [ownerId, setOwnerId] = useState(target?.ownerId ?? defaultOwnerId ?? "");
   const [coOwnerId, setCoOwnerId] = useState(target?.coOwnerId ?? NONE);
   const [coOwner2Id, setCoOwner2Id] = useState(target?.coOwner2Id ?? NONE);
   const [goal, setGoal] = useState(target ? String(target.target) : "");
@@ -73,6 +78,7 @@ export function TargetFormDialog({
       one_time: oneTime,
       due_date: oneTime && dueDate ? dueDate : null,
       detail: detail.trim() || null,
+      month,
     }));
     setBusy(false);
     if (!r.ok) { setError(r.error ?? "Could not save that target."); return; }
@@ -86,7 +92,10 @@ export function TargetFormDialog({
       <DialogContent className="sm:max-w-[460px]">
         <DialogHeader>
           <DialogTitle>{target ? "Edit target" : "Add a target"}</DialogTitle>
-          <DialogDescription>A recurring output one person owns, for example Listicles, 4 per day.</DialogDescription>
+          <DialogDescription>
+            A recurring output one person owns, for example Listicles, 4 per day.
+            {month && <> {target ? "Changes apply" : "It starts"} from {monthLabel(month)}; earlier months keep their numbers.</>}
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <div>
@@ -148,14 +157,14 @@ export function TargetFormDialog({
   );
 }
 
-export function RemoveTargetDialog({ row, projectId, onClose }: { row: TargetRow; projectId: string; onClose: () => void }) {
+export function RemoveTargetDialog({ row, projectId, onClose, month }: { row: TargetRow; projectId: string; onClose: () => void; month?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
 
   const confirm = async () => {
     if (busy) return;
     setBusy(true);
-    const r = await safely(removeTeamTarget({ project_id: projectId, target_id: row.id }));
+    const r = await safely(removeTeamTarget({ project_id: projectId, target_id: row.id, month }));
     setBusy(false);
     if (!r.ok) { toast.error(r.error ?? "Could not remove that target."); return; }
     toast.success("Target removed. Past numbers are kept.");
@@ -169,7 +178,9 @@ export function RemoveTargetDialog({ row, projectId, onClose }: { row: TargetRow
         <DialogHeader>
           <DialogTitle>Remove {row.task}{row.ownerName ? ` (${row.ownerName})` : ""}?</DialogTitle>
           <DialogDescription>
-            It leaves the board and stops counting. Every number already reported for it is kept. Adding the same task for the same owner again brings it back with that history.
+            {month
+              ? `It leaves the board from ${monthLabel(month)} on and stops counting. Earlier months keep it and every number already reported.`
+              : "It leaves the board and stops counting. Every number already reported for it is kept. Adding the same task for the same owner again brings it back with that history."}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>

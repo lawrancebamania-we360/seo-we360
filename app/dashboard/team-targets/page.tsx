@@ -1,8 +1,8 @@
 import { getUserContext } from "@/lib/auth/get-user";
-import { getTeamTargetsDashboard, getLoggableTargets } from "@/lib/data/team-targets";
+import { getTeamTargetsDashboard, getLoggableTargets, getManageTargets } from "@/lib/data/team-targets";
 import { getTeamMembers } from "@/lib/data/tasks";
 import { MIGRATION_NOTICE } from "@/lib/team-targets/db";
-import { resolvePeriod, isBehindStatus } from "@/lib/team-targets/period";
+import { monthFromParams, monthPeriod, isBehindStatus } from "@/lib/team-targets/period";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyProjectState } from "@/components/dashboard/empty-project";
 import { Card } from "@/components/ui/card";
@@ -20,7 +20,7 @@ export const metadata = { title: "Team Targets" };
 export default async function TeamTargetsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ period?: string; start?: string; end?: string; person?: string }>;
+  searchParams: Promise<{ month?: string; period?: string; start?: string; end?: string; person?: string }>;
 }) {
   const ctx = await getUserContext();
   if (!ctx.activeProject) return <EmptyProjectState canCreate={ctx.canManageProjects} />;
@@ -29,13 +29,16 @@ export default async function TeamTargetsPage({
   const isOwner = ctx.profile.role === "super_admin";
 
   const sp = await searchParams;
-  const period = resolvePeriod(sp.period ?? "this_month", sp.start, sp.end);
+  // TT-26: always one whole month (old period/start/end links map to their month).
+  const month = monthFromParams(sp);
+  const period = monthPeriod(month);
   const person = sp.person && sp.person !== "all" ? sp.person : null;
 
-  const [dashboard, loggable, members] = await Promise.all([
+  const [dashboard, loggable, members, manageTargets] = await Promise.all([
     getTeamTargetsDashboard(project.id, period, new Date(), person),
     getLoggableTargets(project.id, ctx.userId, isAdmin),
     getTeamMembers(),
+    isAdmin ? getManageTargets(project.id) : Promise.resolve([]),
   ]);
   const memberOptions = members.map((m) => ({ id: m.id, name: m.name }));
 
@@ -50,9 +53,9 @@ export default async function TeamTargetsPage({
         description="What each person owns, and how much is done this period. Log your work and it counts straight away; work added on Backlinks, Backlink Submissions, Reddit Citations, Influencer Collabs and Blog Clusters counts on its own."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <DashboardFilters period={period.key} start={sp.start ?? ""} end={sp.end ?? ""} person={person ?? "all"} people={memberOptions} />
-            {dashboard.ready && <AddLogDialog projectId={project.id} targets={loggable} />}
-            {dashboard.ready && isAdmin && <ManageTargetsMenu projectId={project.id} members={memberOptions} />}
+            <DashboardFilters month={month} person={person ?? "all"} people={memberOptions} />
+            {dashboard.ready && <AddLogDialog projectId={project.id} targets={loggable} currentUserId={ctx.userId} />}
+            {dashboard.ready && isAdmin && <ManageTargetsMenu projectId={project.id} members={memberOptions} month={month} targets={manageTargets} />}
           </div>
         }
       />

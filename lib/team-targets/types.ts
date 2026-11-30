@@ -150,7 +150,24 @@ export interface DashboardTotals {
   targetCount: number;
 }
 
-export interface LoggableTarget { id: string; task: string; ownerName: string | null; logMode: LogMode }
+export interface LoggableTarget {
+  id: string; task: string; ownerName: string | null; logMode: LogMode;
+  /** TT-28: who it belongs to, so the log dialog can pick a person first. */
+  ownerId?: string | null;
+  coOwners?: { id: string; name: string }[];
+}
+
+/** TT-27: one target version, as the Manage targets dialog edits it. */
+export interface ManageTarget {
+  id: string; task: string;
+  ownerId: string | null; ownerName: string | null;
+  coOwnerId: string | null; coOwnerName: string | null;
+  coOwner2Id: string | null; coOwner2Name: string | null;
+  target: number; frequency: TargetFrequency; oneTime: boolean; dueDate: string | null; detail: string | null;
+  logMode: LogMode;
+  /** Inclusive dates this version is in effect; null = open. */
+  effectiveFrom: string | null; effectiveTo: string | null;
+}
 
 export interface TeamTargetsDashboard {
   ready: boolean;          // false until the migration is applied
