@@ -27,7 +27,9 @@ export async function GET(request: NextRequest) {
   if (!test && !dry && (weekday === 0 || weekday === 6)) return NextResponse.json({ ok: true, skipped: "weekend" });
 
   const admin = createAdminClient();
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "https://seo-we360.vercel.app";
+  // The live address, never a localhost value left in the settings; any path in it is dropped.
+  const configured = (() => { try { return new URL(process.env.NEXT_PUBLIC_APP_URL ?? "").origin; } catch { return ""; } })();
+  const appUrl = configured && !/localhost|127\.0\.0\.1/.test(configured) ? configured : "https://seo-we360.vercel.app";
   const { data: projects } = await admin.from("team_targets").select("project_id").is("removed_at", null);
   const projectIds = [...new Set(((projects ?? []) as { project_id: string }[]).map((p) => p.project_id))];
 

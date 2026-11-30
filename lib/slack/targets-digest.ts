@@ -16,6 +16,8 @@ const BEHIND: DashboardTarget["status"][] = ["behind", "far_behind"];
 
 const dayLabel = (iso: string) =>
   new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const shortDate = (iso: string) =>
+  new Date(`${iso}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const fmt = (n: number) => n.toLocaleString("en-IN");
 
 interface Line { ownerId: string; ownerName: string | null; coNames: (string | null)[]; text: string }
@@ -52,7 +54,8 @@ export async function buildTargetsDigest(
     if (mt.oneTime && mt.dueDate && mt.dueDate >= today && mt.dueDate <= dueSoonEnd) {
       const done = byIdAll.get(mt.id)?.doneVerified ?? mt.doneVerified;
       if (done < mt.target) {
-        due.push({ ...who, text: `${mt.task}: ${fmt(done)} of ${fmt(mt.target)} done · due ${mt.dueDate === today ? "today" : dayLabel(mt.dueDate)}` });
+        const when = mt.dueDate === today ? "due today" : `due ${dayLabel(mt.dueDate)}`;
+        due.push({ ...who, text: `${mt.task} — ${fmt(done)}/${fmt(mt.target)} done. ${fmt(mt.target - done)} left · ${when}` });
       }
       continue;
     }
@@ -62,12 +65,13 @@ export async function buildTargetsDigest(
     if (!BEHIND.includes(t.status)) continue;
     const isWeek = t !== mt;
     const left = Math.max(0, t.expectedPeriod - t.doneVerified);
-    const ends = isWeek ? `week ends ${dayLabel(addDays(weekStart, 6))}`
-      : mt.oneTime && mt.dueDate ? `due ${dayLabel(mt.dueDate)}`
-        : `month ends ${dayLabel(month.end)}`;
+    // When this target's period closes: "by today" / "by Sun 6 Dec" / "by 30 Nov".
+    const end = isWeek ? (mt.frequency === "daily" ? null : addDays(weekStart, 6))
+      : mt.oneTime && mt.dueDate ? mt.dueDate : month.end;
+    const by = !end || end === today ? "by today" : isWeek ? `by ${dayLabel(end)}` : `by ${shortDate(end)}`;
     behind.push({
       ...who,
-      text: `${t.task}: ${fmt(t.doneVerified)} of ${fmt(t.expectedPeriod)} done (${fmt(left)} left · ${fmt(Math.round(t.expectedToDate))} expected by now · ${ends})`,
+      text: `${t.task} — ${fmt(t.doneVerified)}/${fmt(t.expectedPeriod)} done. ${fmt(left)} left · ${by}`,
     });
   }
 
@@ -76,20 +80,20 @@ export async function buildTargetsDigest(
   const section = (title: string, lines: Line[]) => {
     const people = new Map<string, Line[]>();
     for (const l of lines) people.set(l.ownerId, [...(people.get(l.ownerId) ?? []), l]);
-    const out = [`*${title}*`];
-    for (const ls of people.values()) {
-      out.push(`${slackMention(ls[0].ownerName)}`);
-      for (const l of ls) {
+    // A blank line between people, one target per line.
+    const blocks = [...people.values()].map((ls) => [
+      slackMention(ls[0].ownerName),
+      ...ls.map((l) => {
         const co = l.coNames.filter(Boolean).map((n) => slackMention(n));
-        out.push(`  • ${l.text}${co.length ? ` _(with ${co.join(", ")})_` : ""}`);
-      }
-    }
-    return out.join("\n");
+        return `• ${l.text}${co.length ? ` _(with ${co.join(", ")})_` : ""}`;
+      }),
+    ].join("\n"));
+    return [`*${title}*`, ...blocks].join("\n\n");
   };
 
-  const parts = [`:clipboard: *Team Targets - ${dayLabel(today)}*`];
-  if (behind.length) parts.push(section(`Behind pace (${behind.length})`, behind));
-  if (due.length) parts.push(section(`Due in the next ${DUE_SOON_DAYS} days (${due.length})`, due));
-  parts.push(`<${appUrl.replace(/\/$/, "")}/dashboard/team-targets|Open Team Targets> to log your work.`);
+  const parts = [`:clipboard: *Team Targets — ${dayLabel(today)}*`];
+  if (behind.length) parts.push(section(":red_circle: Behind pace", behind));
+  if (due.length) parts.push(section(`:alarm_clock: Due in the next ${DUE_SOON_DAYS} days`, due));
+  parts.push(`<${appUrl.replace(/\/$/, "")}/dashboard/team-targets|Open Team Targets →>`);
   return { text: parts.join("\n\n"), behind: behind.length, due: due.length };
 }
