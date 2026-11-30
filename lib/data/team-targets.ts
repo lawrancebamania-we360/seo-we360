@@ -12,6 +12,7 @@
 // writes live in lib/actions/team-targets.ts.
 
 import { createClient } from "@/lib/supabase/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingTable } from "@/lib/team-targets/db";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
 import {
@@ -63,8 +64,10 @@ const ON_PACE: TargetStatus[] = ["ahead", "on_track", "met"];
 
 export async function getTeamTargetsDashboard(
   projectId: string, period: Period, now: Date = new Date(), personId?: string | null,
+  /** Server jobs with no signed-in user (the Slack digest) pass the service client. */
+  client?: SupabaseClient,
 ): Promise<TeamTargetsDashboard> {
-  const supabase = await createClient();
+  const supabase = client ?? await createClient();
   const ended = periodEnded(period, now);
   const empty = (ready: boolean): TeamTargetsDashboard => ({
     ready, ended, period, targets: [], people: [],

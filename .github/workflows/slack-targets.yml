@@ -1,0 +1,33 @@
+# Daily Team Targets digest to the #seo Slack channel (SN-3): which targets are
+# behind pace and which one-time targets are due in the next 3 days, with
+# @mentions. The work runs on Vercel (SLACK_TEAM_WEBHOOK_URL lives there); this
+# job just calls the endpoint. Nothing is posted when nothing is behind or due.
+#
+# Secrets required (Settings -> Secrets and variables -> Actions):
+#   - CRON_SECRET   (same value as the Vercel env var)
+# Optional variable:
+#   - APP_URL       (defaults to https://seo-we360.vercel.app)
+
+name: Slack Team Targets digest
+
+on:
+  schedule:
+    - cron: "30 4 * * 1-5"   # Mon-Fri 04:30 UTC = 10:00 IST
+  workflow_dispatch:
+
+jobs:
+  digest:
+    name: Post the Team Targets digest
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the digest endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          APP_URL: ${{ vars.APP_URL || 'https://seo-we360.vercel.app' }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CRON_SECRET}" ]; then echo "CRON_SECRET secret is not set"; exit 1; fi
+          curl -sS --fail-with-body -m 120 \
+            -H "Authorization: Bearer ${CRON_SECRET}" \
+            "${APP_URL}/api/cron/slack-targets"
