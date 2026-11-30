@@ -67,12 +67,21 @@ export async function buildTargetsDigest(
     // Behind pace, in the target's own period: daily/weekly -> this week, monthly/one-time -> this month.
     const t = !mt.oneTime && (mt.frequency === "daily" || mt.frequency === "weekly") ? byIdW.get(mt.id) ?? mt : mt;
     if (!BEHIND.includes(t.status)) continue;
+    // Only when at least one WHOLE item is overdue - early in a month "0 of 15" is
+    // technically under the pace line but nothing is actually late yet.
+    const owed = Math.floor(t.expectedToDate + 1e-9);
+    if (t.doneVerified >= owed) continue;
     const isWeek = t !== mt;
+    if (mt.frequency === "daily" && !mt.oneTime) {
+      // Daily: what should be done by the end of today (this week so far + today's share).
+      const dueByToday = owed + mt.target;
+      behind.push({ ...who, text: `${t.task} — ${fmt(t.doneVerified)}/${fmt(dueByToday)} done. ${fmt(dueByToday - t.doneVerified)} left · by today` });
+      continue;
+    }
     const left = Math.max(0, t.expectedPeriod - t.doneVerified);
-    // When this target's period closes: "by today" / "by Sun 6 Dec" / "by 30 Nov".
-    const end = isWeek ? (mt.frequency === "daily" ? null : addDays(weekStart, 6))
-      : mt.oneTime && mt.dueDate ? mt.dueDate : month.end;
-    const by = !end || end === today ? "by today" : isWeek ? `by ${dayLabel(end)}` : `by ${shortDate(end)}`;
+    // When this target's period closes: "by Sun 6 Dec" / "by 31 Dec" / "by today".
+    const end = isWeek ? addDays(weekStart, 6) : mt.oneTime && mt.dueDate ? mt.dueDate : month.end;
+    const by = end === today ? "by today" : isWeek ? `by ${dayLabel(end)}` : `by ${shortDate(end)}`;
     behind.push({
       ...who,
       text: `${t.task} — ${fmt(t.doneVerified)}/${fmt(t.expectedPeriod)} done. ${fmt(left)} left · ${by}`,
