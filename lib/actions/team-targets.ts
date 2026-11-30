@@ -303,10 +303,13 @@ export async function removeTeamTarget(input: z.infer<typeof RemoveInput>): Prom
 
 // ---- Logging an achievement (one by one, or bulk) ----------------------
 
-interface TargetWrite { id: string; owner_id: string | null; co_owner_id: string | null; log_mode: "link" | "count"; removed_at: string | null }
+interface TargetWrite {
+  id: string; owner_id: string | null; co_owner_id: string | null; log_mode: "link" | "count"; removed_at: string | null;
+  co_owner_2_id?: string | null; effective_from?: string | null; effective_to?: string | null;
+}
 
 function canLog(actor: Actor, t: TargetWrite): boolean {
-  return actor.isAdmin || actor.userId === t.owner_id || actor.userId === t.co_owner_id;
+  return actor.isAdmin || actor.userId === t.owner_id || actor.userId === t.co_owner_id || actor.userId === t.co_owner_2_id;
 }
 
 // The targets a person may log against: their own (and co-owned); admins, all.
@@ -346,17 +349,22 @@ export async function addTeamTargetLog(input: z.infer<typeof AddLogInput>): Prom
   const { actor } = auth;
 
   const supabase = await createClient();
-  const { data: tRow, error: tErr } = await supabase
-    .from("team_targets").select("id, owner_id, co_owner_id, log_mode, removed_at")
-    .eq("id", target_id).eq("project_id", project_id).maybeSingle();
+  const tSel = (cols: string) => supabase.from("team_targets").select(cols).eq("id", target_id).eq("project_id", project_id).maybeSingle();
+  let tRes = await tSel("id, owner_id, co_owner_id, co_owner_2_id, log_mode, removed_at, effective_from, effective_to");
+  if (tRes.error && isMissingColumn(tRes.error.message)) tRes = await tSel("id, owner_id, co_owner_id, log_mode, removed_at");
+  const { data: tRow, error: tErr } = tRes;
   if (tErr) return { ok: false, error: isMissingTable(tErr) ? MIGRATION_NOTICE : "Could not read that target." };
-  const t = tRow as TargetWrite | null;
+  const t = tRow as unknown as TargetWrite | null;
   if (!t || t.removed_at) return { ok: false, error: "That target was not found." };
   if (!canLog(actor, t)) return { ok: false, error: "Only the owner, co-owner or an admin can log this." };
 
   const date = normalizeLogDate(log_date);
   if (!date) return { ok: false, error: "That date is not valid." };
   if (date > todayIst()) return { ok: false, error: "You can't log a date in the future." };
+  // TT-9: a target version only takes work dated while it's in effect.
+  if ((t.effective_from && date < t.effective_from) || (t.effective_to && date > t.effective_to)) {
+    return { ok: false, error: `This target runs ${t.effective_from ? `from ${t.effective_from} ` : ""}${t.effective_to ? `until ${t.effective_to}` : "onwards"} - pick a date in that range, or log it on this month's version.` };
+  }
 
   let storedLink: string | null = null;
   let key: string | null = null;

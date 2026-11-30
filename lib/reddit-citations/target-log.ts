@@ -16,6 +16,7 @@
 // write error must never fail the citation write.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { inEffectOn } from "@/lib/team-targets/db";
 import { linkKey } from "@/lib/team-targets/parse";
 import { todayIst } from "@/lib/team-targets/week";
 
@@ -31,7 +32,8 @@ async function findTarget(
 ): Promise<{ id: string; ownerId: string | null } | null> {
   let q = admin
     .from("team_targets").select("id, owner_id")
-    .eq("project_id", projectId).eq("task", task).is("removed_at", null);
+    .eq("project_id", projectId).eq("task", task).is("removed_at", null)
+    .or(inEffectOn(todayIst())[0]).or(inEffectOn(todayIst())[1]);
   if (ownerId) q = q.eq("owner_id", ownerId);
   const { data, error } = await q.order("created_at", { ascending: true }).limit(1);
   if (error || !data || !data.length) return null;

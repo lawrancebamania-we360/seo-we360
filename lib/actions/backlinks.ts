@@ -213,6 +213,8 @@ const CommitRow = z.object({
 const CommitInput = z.object({
   project_id: z.string().uuid(),
   rows: z.array(CommitRow).min(1),
+  /** TT-15: the site every row in this paste is for. */
+  site: z.enum(["we360", "airtask"]).optional(),
 });
 
 export interface CommitBacklinksImportResult {
@@ -229,7 +231,8 @@ export interface CommitBacklinksImportResult {
 // sitemap-match logic the old one-shot importBacklinksPaste used to run
 // inline, now fed the rows the team already reviewed and assigned.
 export async function commitBacklinksImport(input: z.infer<typeof CommitInput>): Promise<CommitBacklinksImportResult> {
-  const { project_id, rows } = CommitInput.parse(input);
+  const { project_id, rows, site } = CommitInput.parse(input);
+  let withSite = true; // false once we learn the website column isn't there yet
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
@@ -296,7 +299,7 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
       if (matched) { blogPostUrl = matched; blogPostLabel = matched; }
     }
 
-    const { error: insertErr } = await admin.from("backlink_submissions").insert({
+    const insertRow = {
       website_id: websiteId,
       project_id,
       submission_date: date,
@@ -306,7 +309,12 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
       topic_name: row.topic_name.trim() || null,
       assigned_to: row.assigned_to,
       created_by: user.id,
-    });
+    };
+    let { error: insertErr } = await admin.from("backlink_submissions").insert(withSite ? { ...insertRow, website: site ?? "we360" } : insertRow);
+    if (insertErr && withSite && isMissingColumn(insertErr.message) && (site ?? "we360") === "we360") {
+      withSite = false;
+      ({ error: insertErr } = await admin.from("backlink_submissions").insert(insertRow));
+    }
     if (insertErr) { itemsSkipped++; continue; }
     itemsCreated++;
   }
@@ -553,6 +561,8 @@ const AddSubmissionInput = z.object({
   blog_post: z.string().optional(),
   topic_name: z.string().optional(),
   assigned_to: z.string().uuid().nullable().optional(),
+  /** TT-15: which site this submission is for. */
+  site: z.enum(["we360", "airtask"]).optional(),
 });
 
 export interface AddBacklinkSubmissionResult {
@@ -568,7 +578,7 @@ export interface AddBacklinkSubmissionResult {
 // count multiplier would either need several distinct links or collide with
 // the exact-duplicate check below.
 export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionInput>): Promise<AddBacklinkSubmissionResult> {
-  const { project_id, website_id, submission_date, submission_url, blog_post, topic_name, assigned_to } = AddSubmissionInput.parse(input);
+  const { project_id, website_id, submission_date, submission_url, blog_post, topic_name, assigned_to, site } = AddSubmissionInput.parse(input);
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
@@ -611,7 +621,7 @@ export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionI
     if (matched) { blogPostUrl = matched; blogPostLabel = matched; }
   }
 
-  const { error: insertErr } = await admin.from("backlink_submissions").insert({
+  const row = {
     website_id,
     project_id,
     submission_date: date,
@@ -621,7 +631,10 @@ export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionI
     topic_name: (topic_name ?? "").trim() || null,
     assigned_to: assigned_to ?? null,
     created_by: user.id,
-  });
+  };
+  let { error: insertErr } = await admin.from("backlink_submissions").insert({ ...row, website: site ?? "we360" });
+  // Before migration 20261201000001 there's no website column (everything is We360).
+  if (insertErr && isMissingColumn(insertErr.message) && (site ?? "we360") === "we360") ({ error: insertErr } = await admin.from("backlink_submissions").insert(row));
   if (insertErr) return { ok: false, error: "Could not save that submission." };
 
   revalidatePath("/dashboard/backlinks");

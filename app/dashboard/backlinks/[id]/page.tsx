@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { getUserContext } from "@/lib/auth/get-user";
-import { getBacklinkWebsiteDetail, getBacklinkWebsites, resolveBacklinkRange } from "@/lib/data/backlinks";
+import { getBacklinkWebsiteDetail, getBacklinkWebsites, parseSubmissionSite, resolveBacklinkRange } from "@/lib/data/backlinks";
 import { getTeamMembers } from "@/lib/data/tasks";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyProjectState } from "@/components/dashboard/empty-project";
@@ -10,12 +10,13 @@ import { BacklinkDateFilter } from "@/components/sections/backlinks/backlink-dat
 import { BacklinkSubmissionList } from "@/components/sections/backlinks/backlink-submission-list";
 import { AddSubmissionButton } from "@/components/sections/backlinks/add-submission-button";
 import { RestoreWebsiteButton } from "@/components/sections/backlinks/website-removal";
+import { SiteToggle } from "@/components/sections/backlinks/site-toggle";
 
 export default async function BacklinkWebsiteDetailPage({
   params, searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ range?: string; start?: string; end?: string }>;
+  searchParams: Promise<{ range?: string; start?: string; end?: string; site?: string }>;
 }) {
   const { id } = await params;
   const ctx = await getUserContext();
@@ -25,9 +26,10 @@ export default async function BacklinkWebsiteDetailPage({
   const range = sp.range ?? "all";
   const start = sp.start ?? "";
   const end = sp.end ?? "";
+  const site = parseSubmissionSite(sp.site);
 
   const [website, members, allWebsites] = await Promise.all([
-    getBacklinkWebsiteDetail(ctx.activeProject.id, id, resolveBacklinkRange(range, start, end)),
+    getBacklinkWebsiteDetail(ctx.activeProject.id, id, resolveBacklinkRange(range, start, end), site),
     getTeamMembers(),
     getBacklinkWebsites(ctx.activeProject.id, {}),
   ]);
@@ -35,7 +37,7 @@ export default async function BacklinkWebsiteDetailPage({
 
   return (
     <div className="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10 space-y-5 max-w-[1800px] w-full mx-auto">
-      <Link href="/dashboard/backlinks" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
+      <Link href={site === "airtask" ? "/dashboard/backlinks?site=airtask" : "/dashboard/backlinks"} className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-3.5" /> Backlinks
       </Link>
       <PageHeader
@@ -47,6 +49,7 @@ export default async function BacklinkWebsiteDetailPage({
             <span className="rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-muted-foreground">
               Total submissions: <span className="font-semibold text-foreground">{website.totalSubmissions}</span>
             </span>
+            <SiteToggle value={site} />
             <BacklinkDateFilter range={range} start={start} end={end} />
             {ctx.canManageTeam && !website.removedAt && (
               <AddSubmissionButton
@@ -54,6 +57,7 @@ export default async function BacklinkWebsiteDetailPage({
                 websites={allWebsites.map((w) => ({ id: w.id, domain: w.domain }))}
                 members={members}
                 defaultWebsiteId={website.id}
+                defaultSite={site}
               />
             )}
           </div>

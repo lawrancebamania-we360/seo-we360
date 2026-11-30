@@ -46,10 +46,12 @@ function compareNullable(a: string | null, b: string | null, dir: number): numbe
   return a.localeCompare(b) * dir;
 }
 
-export function BacklinkWebsiteTable({ websites, projectId, canManage }: {
+export function BacklinkWebsiteTable({ websites, projectId, canManage, site = "we360" }: {
   websites: BacklinkWebsiteSummary[];
   projectId: string;
   canManage: boolean;
+  /** TT-15: keep the We360 / Airtask choice when opening a platform. */
+  site?: "we360" | "airtask";
 }) {
   const [sortKey, setSortKey] = useState<SortKey>("lastSubmissionDate");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
@@ -140,7 +142,7 @@ export function BacklinkWebsiteTable({ websites, projectId, canManage }: {
           {shown.map((w) => (
             <tr key={w.id} className="border-b border-border/60 last:border-0 transition-colors hover:bg-muted/30">
               <td className="px-3 py-2.5">
-                <Link href={`/dashboard/backlinks/${w.id}`} className="font-medium text-foreground hover:underline">
+                <Link href={`/dashboard/backlinks/${w.id}${site === "airtask" ? "?site=airtask" : ""}`} className="font-medium text-foreground hover:underline">
                   {w.domain}
                 </Link>
               </td>

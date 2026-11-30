@@ -7,6 +7,7 @@
 // nothing on a re-run.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { inEffectOn } from "@/lib/team-targets/db";
 import { normalizeStoredUrl, urlVariants } from "@/lib/url";
 import { linkKey } from "@/lib/team-targets/parse";
 import { todayIst } from "@/lib/team-targets/week";
@@ -39,12 +40,14 @@ async function resolveTarget(admin: SupabaseClient, projectId: string, ownerId: 
   if (spec.type === "task") {
     const { data } = await admin.from("team_targets").select("id")
       .eq("project_id", projectId).eq("task", spec.task).is("removed_at", null)
+      .or(inEffectOn(todayIst())[0]).or(inEffectOn(todayIst())[1])
       .order("created_at", { ascending: true }).limit(1);
     return (data as { id: string }[] | null)?.[0]?.id ?? null;
   }
   if (!ownerId) return null;
   const { data } = await admin.from("team_targets").select("id, task")
-    .eq("project_id", projectId).eq("owner_id", ownerId).is("removed_at", null);
+    .eq("project_id", projectId).eq("owner_id", ownerId).is("removed_at", null)
+    .or(inEffectOn(todayIst())[0]).or(inEffectOn(todayIst())[1]);
   const cands = ((data as { id: string; task: string }[] | null) ?? [])
     .filter((t) => isProduceTarget(t.task, spec.keyword))
     .sort((a, b) => a.task.length - b.task.length);
@@ -136,7 +139,7 @@ export async function ingestDetectedPostsBatch(
   const existingLogKeys = new Set<string>();
   for (const l of (logRows as { target_id: string; link_key: string }[] | null) ?? []) existingLogKeys.add(`${l.target_id}|${l.link_key}`);
 
-  const { data: tgRows } = await admin.from("team_targets").select("id, task, owner_id").eq("project_id", projectId).is("removed_at", null);
+  const { data: tgRows } = await admin.from("team_targets").select("id, task, owner_id").eq("project_id", projectId).is("removed_at", null).or(inEffectOn(todayIst(now))[0]).or(inEffectOn(todayIst(now))[1]);
   const targets = (tgRows as { id: string; task: string; owner_id: string | null }[] | null) ?? [];
   const targetCache = new Map<string, string | null>();
   const resolve = (ownerId: string | null, spec: TargetSpec): string | null => {

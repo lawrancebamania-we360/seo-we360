@@ -13,6 +13,7 @@
 // can never break the daily metrics run.
 
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { inEffectOn } from "@/lib/team-targets/db";
 import { buildSitemapIndex, resolveSitemapUrl, toExternalUrl } from "@/lib/url";
 import { classifyContentType, type ContentKind } from "@/lib/content-pipeline/content-type";
 import { linkKey } from "@/lib/team-targets/parse";
@@ -32,6 +33,7 @@ async function findTargetByTask(admin: SupabaseClient, projectId: string, task: 
   const { data, error } = await admin
     .from("team_targets").select("id")
     .eq("project_id", projectId).eq("task", task).is("removed_at", null)
+    .or(inEffectOn(todayIst())[0]).or(inEffectOn(todayIst())[1])
     .order("created_at", { ascending: true }).limit(1);
   if (error || !data?.length) return null;
   return (data[0] as { id: string }).id;
@@ -58,7 +60,8 @@ async function findWriterTarget(admin: SupabaseClient, projectId: string, writer
   if (!kw) return null;
   const { data, error } = await admin
     .from("team_targets").select("id, task")
-    .eq("project_id", projectId).eq("owner_id", writerId).is("removed_at", null);
+    .eq("project_id", projectId).eq("owner_id", writerId).is("removed_at", null)
+    .or(inEffectOn(todayIst())[0]).or(inEffectOn(todayIst())[1]);
   if (error || !data?.length) return null;
   const cands = (data as { id: string; task: string }[])
     .filter((t) => isProduceTarget(t.task, kw))

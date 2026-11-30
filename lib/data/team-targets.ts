@@ -42,6 +42,20 @@ interface TargetDb {
   target: number; frequency: TargetFrequency; log_mode: LogMode; is_volume: boolean; created_at: string;
   // Round 3 (migration 20261112000001); absent/defaulted before it is applied.
   co_owner_2_id?: string | null; one_time?: boolean | null; due_date?: string | null; detail?: string | null;
+  // TT-9 (migration 20261201000001): the dates this version of the target is in effect.
+  effective_from?: string | null; effective_to?: string | null;
+}
+
+/**
+ * TT-9: the part of `period` this target is in effect for, or null when it
+ * isn't in effect at all (a November version in December, and vice versa).
+ */
+export function clipToEffective(
+  t: { effective_from?: string | null; effective_to?: string | null }, period: Period,
+): Period | null {
+  const start = t.effective_from && t.effective_from > period.start ? t.effective_from : period.start;
+  const end = t.effective_to && t.effective_to < period.end ? t.effective_to : period.end;
+  return start <= end ? { ...period, start, end } : null;
 }
 interface LogDb {
   id: string; target_id: string; log_date: string; link: string | null; quantity: number; note: string | null;
@@ -81,19 +95,22 @@ export async function getTeamTargetsDashboard(
 
   const COLS_NEW = "id, task, owner_id, co_owner_id, co_owner_2_id, target, frequency, log_mode, is_volume, one_time, due_date, detail, created_at";
   const COLS_OLD = "id, task, owner_id, co_owner_id, target, frequency, log_mode, is_volume, created_at";
+  const COLS_EFFECTIVE = `${COLS_NEW}, effective_from, effective_to`;
   const load = (cols: string) =>
     supabase.from("team_targets").select(cols)
       .eq("project_id", projectId).is("removed_at", null).order("created_at", { ascending: true });
   // The round-3 columns don't exist until their migration is applied: fall back
   // to the old column set so the board keeps working in the meantime.
-  let res = await load(COLS_NEW);
+  let res = await load(COLS_EFFECTIVE);
+  if (res.error && isMissingColumn(res.error.message)) res = await load(COLS_NEW);
   if (res.error && isMissingColumn(res.error.message)) res = await load(COLS_OLD);
   const { data: targetsData, error } = res;
   if (error) {
     if (isMissingTable(error)) return empty(false);
     throw new Error(`Could not load team targets: ${error.message}`);
   }
-  let targets = (targetsData ?? []) as unknown as TargetDb[];
+  // TT-9: only the versions in effect during this period (Nov's in Nov, Dec's in Dec).
+  let targets = ((targetsData ?? []) as unknown as TargetDb[]).filter((t) => clipToEffective(t, period));
   // Person filter: keep the targets that person owns or co-owns, so every tile,
   // chart and the burn-up all narrow to them.
   if (personId) targets = targets.filter((t) => t.owner_id === personId || t.co_owner_id === personId);
@@ -132,7 +149,10 @@ export async function getTeamTargetsDashboard(
   const cap = (done: number, exp: number): number | null => (exp > 0 ? Math.min(1, done / exp) : null);
 
   const rows: DashboardTarget[] = targets.map((t) => {
-    const tl = logsByTarget.get(t.id) ?? [];
+    // TT-9: judge each target on the days it's in effect, and count only those days' work.
+    const tp = clipToEffective(t, period) ?? period;
+    const tEnded = periodEnded(tp, now);
+    const tl = (logsByTarget.get(t.id) ?? []).filter((l) => l.log_date >= tp.start && l.log_date <= tp.end);
     let done = 0, awaiting = 0, failed = 0, needs = 0;
     for (const l of tl) {
       if (isVerified(l.verification_status)) done += l.quantity;
@@ -141,8 +161,8 @@ export async function getTeamTargetsDashboard(
     }
     const oneTime = !!t.one_time;
     const dueDate = t.due_date ?? null;
-    const expPeriod = Math.round(oneTime ? oneTimeExpected(t.target, dueDate, period) : periodExpected(t.frequency, t.target, period));
-    const expToDate = oneTime ? oneTimeToDate(t.target, dueDate, period, now) : expectedToDate(t.frequency, t.target, period, now);
+    const expPeriod = Math.round(oneTime ? oneTimeExpected(t.target, dueDate, tp) : periodExpected(t.frequency, t.target, tp));
+    const expToDate = oneTime ? oneTimeToDate(t.target, dueDate, tp, now) : expectedToDate(t.frequency, t.target, tp, now);
     return {
       id: t.id, task: t.task, ownerId: t.owner_id, ownerName: nameOf(t.owner_id),
       coOwnerId: t.co_owner_id, coOwnerName: nameOf(t.co_owner_id),
@@ -154,7 +174,7 @@ export async function getTeamTargetsDashboard(
       remaining: Math.max(0, expPeriod - done),
       completion: cap(done, expPeriod),
       paceCompletion: cap(expToDate, expPeriod),
-      status: targetStatus(done, expPeriod, expToDate, ended),
+      status: targetStatus(done, expPeriod, expToDate, tEnded),
       needsAttention: needs,
       logs: tl.slice().reverse().map((l): TargetLog => ({
         id: l.id, logDate: l.log_date, link: l.link, quantity: l.quantity, note: l.note,
@@ -226,12 +246,20 @@ export async function getTeamTargetsDashboard(
  *  to fill the "+ Add" dialog's task picker. Empty before the migration. */
 export async function getLoggableTargets(projectId: string, userId: string, isAdmin: boolean): Promise<LoggableTarget[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("team_targets").select("id, task, owner_id, co_owner_id, log_mode")
+  const sel = (cols: string) => supabase
+    .from("team_targets").select(cols)
     .eq("project_id", projectId).is("removed_at", null).order("task");
+  let res = await sel("id, task, owner_id, co_owner_id, co_owner_2_id, log_mode, effective_from, effective_to");
+  if (res.error && isMissingColumn(res.error.message)) res = await sel("id, task, owner_id, co_owner_id, log_mode");
+  const { data, error } = res;
   if (error || !data) return [];
-  const rows = data as { id: string; task: string; owner_id: string | null; co_owner_id: string | null; log_mode: LogMode }[];
-  const mine = isAdmin ? rows : rows.filter((r) => r.owner_id === userId || r.co_owner_id === userId);
+  // TT-9: only versions in effect today can be logged against.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const rows = (data as unknown as {
+    id: string; task: string; owner_id: string | null; co_owner_id: string | null; co_owner_2_id?: string | null; log_mode: LogMode;
+    effective_from?: string | null; effective_to?: string | null;
+  }[]).filter((r) => (!r.effective_from || r.effective_from <= today) && (!r.effective_to || r.effective_to >= today));
+  const mine = isAdmin ? rows : rows.filter((r) => r.owner_id === userId || r.co_owner_id === userId || r.co_owner_2_id === userId);
   const ids = [...new Set(mine.map((r) => r.owner_id).filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   if (ids.length) {

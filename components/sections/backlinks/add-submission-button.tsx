@@ -29,11 +29,13 @@ type Website = { id: string; domain: string };
 type ParsedRow = { tempId: string; website: string; submission_date: string; submission_url: string; blog_post: string; topic_name: string };
 type View = "form" | "paste" | "review";
 
-export function AddSubmissionButton({ projectId, websites, members, defaultWebsiteId }: {
+export function AddSubmissionButton({ projectId, websites, members, defaultWebsiteId, defaultSite = "we360" }: {
   projectId: string;
   websites: Website[];
   members: Member[];
   defaultWebsiteId?: string;
+  /** TT-15: which site new submissions are for (the page's We360 / Airtask toggle). */
+  defaultSite?: "we360" | "airtask";
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -54,6 +56,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   const [blogPost, setBlogPost] = useState("");
   const [topic, setTopic] = useState("");
   const [assignedTo, setAssignedTo] = useState(UNASSIGNED);
+  const [site, setSite] = useState<"we360" | "airtask">(defaultSite);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -107,6 +110,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
       blog_post: blogPost.trim() || undefined,
       topic_name: topic.trim() || undefined,
       assigned_to: assignedTo === UNASSIGNED ? null : assignedTo,
+      site,
     });
     setBusy(false);
     if (!r.ok) { setError(r.error ?? "Could not add that submission."); return; }
@@ -171,6 +175,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
         topic_name: row.topic_name,
         assigned_to: rowAssignments[row.tempId] === UNASSIGNED ? null : (rowAssignments[row.tempId] ?? null),
       })),
+      site,
     });
     setCommitBusy(false);
     if (!r.ok) { setCommitError(r.error ?? "Could not import that batch."); return; }
@@ -204,6 +209,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 <DialogDescription>For logging one submission at a time instead of pasting a batch.</DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
+                <SitePicker value={site} onChange={setSite} />
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="add-submission-website">Website</label>
                   {addingPlatform ? (
@@ -284,6 +290,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
+                <SitePicker value={site} onChange={setSite} hint="Every row in this paste is saved for this site." />
                 <textarea
                   value={pastedText}
                   onChange={(e) => setPastedText(e.target.value)}
@@ -375,5 +382,25 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
         </DialogContent>
       </Dialog>
     </>
+  );
+}
+
+/** TT-15: which site the submission is for - shown as "For" (on this page "Website" is the platform). */
+function SitePicker({ value, onChange, hint }: { value: "we360" | "airtask"; onChange: (v: "we360" | "airtask") => void; hint?: string }) {
+  return (
+    <div>
+      <span className="mb-1 block text-xs font-medium text-muted-foreground">For</span>
+      <div role="radiogroup" aria-label="Which site this submission is for" className="inline-flex rounded-lg border border-border p-0.5">
+        {([["we360", "We360"], ["airtask", "Airtask"]] as const).map(([v, label]) => (
+          <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
+            className={value === v
+              ? "rounded-md bg-[#5B45E0] px-3 py-1 text-xs font-semibold text-white"
+              : "rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {hint && <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>}
+    </div>
   );
 }

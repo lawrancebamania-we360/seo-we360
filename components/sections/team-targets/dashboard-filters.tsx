@@ -19,6 +19,42 @@ const PERIODS: { key: string; label: string }[] = [
   { key: "custom", label: "Custom range" },
 ];
 
+// TT-10: a Month picker - each month shows that month's targets (TT-9 versions).
+const FIRST_MONTH = "2026-10"; // Team Targets started in Oct 2026
+const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function istMonthKey(offset = 0): string {
+  const [y, m] = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit" }).format(new Date()).split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + offset, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+function monthBounds(key: string): { start: string; end: string } {
+  const [y, m] = key.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { start: `${key}-01`, end: `${key}-${String(last).padStart(2, "0")}` };
+}
+function monthOptions(): { value: string; label: string }[] {
+  const out: { value: string; label: string }[] = [];
+  const lastKey = istMonthKey(1); // through next month, so next month's targets can be checked
+  for (let k = FIRST_MONTH; k <= lastKey; ) {
+    const [y, m] = k.split("-").map(Number);
+    out.push({ value: k, label: `${MONTH_NAMES[m - 1]} ${y}` });
+    const n = new Date(Date.UTC(y, m, 1));
+    k = `${n.getUTCFullYear()}-${String(n.getUTCMonth() + 1).padStart(2, "0")}`;
+  }
+  return out.reverse(); // newest first
+}
+/** The month the current filter shows, if it is exactly one whole month. */
+function selectedMonth(period: string, start: string, end: string): string {
+  if (period === "this_month") return istMonthKey(0);
+  if (period === "last_month") return istMonthKey(-1);
+  if (period === "custom" && start && end && start.endsWith("-01")) {
+    const key = start.slice(0, 7);
+    if (monthBounds(key).end === end) return key;
+  }
+  return "";
+}
+
 export function DashboardFilters({
   period, start, end, person, people,
 }: {
@@ -43,8 +79,24 @@ export function DashboardFilters({
 
   const personItems = [{ value: "all", label: "Everyone" }, ...people.map((p) => ({ value: p.id, label: p.name }))];
 
+  const months = monthOptions();
+  const month = selectedMonth(period, start, end);
+  const pickMonth = (key: string) => {
+    if (key === istMonthKey(0)) return update({ period: "this_month", start: null, end: null });
+    const { start: s0, end: e0 } = monthBounds(key);
+    update({ period: "custom", start: s0, end: e0 });
+  };
+
   return (
     <div className="flex flex-wrap items-center gap-2">
+      <Combobox
+        items={months}
+        value={month}
+        onValueChange={pickMonth}
+        placeholder="Month"
+        searchPlaceholder="Search months"
+        className="h-8 w-[130px]"
+      />
       <Combobox
         items={PERIODS.map((p) => ({ value: p.key, label: p.label }))}
         value={period}

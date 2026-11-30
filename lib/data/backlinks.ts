@@ -15,6 +15,16 @@ export type BacklinkRangeKey =
 
 export interface BacklinkRange { start?: string; end?: string }
 
+/** TT-15: which site a submission is for (migration 20261201000001; every older row is We360). */
+export type SubmissionSite = "we360" | "airtask";
+export const SUBMISSION_SITES: { value: SubmissionSite; label: string }[] = [
+  { value: "we360", label: "We360" },
+  { value: "airtask", label: "Airtask" },
+];
+export function parseSubmissionSite(v: string | undefined | null): SubmissionSite {
+  return v === "airtask" ? "airtask" : "we360";
+}
+
 const iso = (d: Date): string => d.toISOString().slice(0, 10);
 
 // Server-computed start/end for each preset - mirrors the shape of
@@ -79,7 +89,7 @@ export interface BacklinkWebsiteSummary {
   lastSubmissionAssigneeName: string | null;
 }
 
-export async function getBacklinkWebsites(projectId: string, range: BacklinkRange): Promise<BacklinkWebsiteSummary[]> {
+export async function getBacklinkWebsites(projectId: string, range: BacklinkRange, site?: SubmissionSite): Promise<BacklinkWebsiteSummary[]> {
   const supabase = await createClient();
   // Removed websites (removed_at set) stay in the table with all their
   // submissions but are hidden here. Before the migration adds that column the
@@ -95,13 +105,20 @@ export async function getBacklinkWebsites(projectId: string, range: BacklinkRang
   const websites = (websitesData ?? []) as { id: string; domain: string }[];
   if (!websites.length) return [];
 
-  let q = supabase
-    .from("backlink_submissions")
-    .select("website_id, submission_date, submission_url, topic_name, assigned_to")
-    .eq("project_id", projectId);
-  if (range.start) q = q.gte("submission_date", range.start);
-  if (range.end) q = q.lte("submission_date", range.end);
-  const { data: subsData } = await q;
+  const subsQuery = (bySite: boolean) => {
+    let q = supabase
+      .from("backlink_submissions")
+      .select("website_id, submission_date, submission_url, topic_name, assigned_to")
+      .eq("project_id", projectId);
+    if (bySite && site) q = q.eq("website", site);
+    if (range.start) q = q.gte("submission_date", range.start);
+    if (range.end) q = q.lte("submission_date", range.end);
+    return q;
+  };
+  let subsRes = await subsQuery(true);
+  // Before the migration every submission is We360.
+  if (subsRes.error && isMissingColumn(subsRes.error.message)) subsRes = site === "airtask" ? { data: [], error: null } as never : await subsQuery(false);
+  const { data: subsData } = subsRes;
   const subs = (subsData ?? []) as { website_id: string; submission_date: string; submission_url: string; topic_name: string | null; assigned_to: string | null }[];
 
   const byWebsite = new Map<string, { count: number; lastDate: string | null; lastUrl: string | null; lastTopic: string | null; lastAssigneeId: string | null }>();
@@ -210,7 +227,7 @@ export interface BacklinkWebsiteDetail {
 }
 
 export async function getBacklinkWebsiteDetail(
-  projectId: string, websiteId: string, range: BacklinkRange,
+  projectId: string, websiteId: string, range: BacklinkRange, site?: SubmissionSite,
 ): Promise<BacklinkWebsiteDetail | null> {
   const supabase = await createClient();
   const first = await supabase
@@ -228,21 +245,31 @@ export async function getBacklinkWebsiteDetail(
   // Ticket 26: total is ALL-TIME (ignores the date filter) - the range-scoped
   // list below answers "what happened in this window", the header stat
   // answers "how many ever, on this platform".
-  const { count: totalSubmissions } = await supabase
-    .from("backlink_submissions")
-    .select("id", { count: "exact", head: true })
-    .eq("website_id", websiteId)
-    .eq("project_id", projectId);
+  const countQuery = (bySite: boolean) => {
+    let q = supabase.from("backlink_submissions").select("id", { count: "exact", head: true })
+      .eq("website_id", websiteId).eq("project_id", projectId);
+    if (bySite && site) q = q.eq("website", site);
+    return q;
+  };
+  let countRes = await countQuery(true);
+  if (countRes.error && isMissingColumn(countRes.error.message)) countRes = await countQuery(false);
+  const totalSubmissions = countRes.count;
 
-  let q = supabase
-    .from("backlink_submissions")
-    .select("id, submission_date, submission_url, blog_post_label, blog_post_url, topic_name, assigned_to, verification_status, verification_note")
-    .eq("website_id", websiteId)
-    .eq("project_id", projectId)
-    .order("submission_date", { ascending: false });
-  if (range.start) q = q.gte("submission_date", range.start);
-  if (range.end) q = q.lte("submission_date", range.end);
-  const { data: subsData } = await q;
+  const listQuery = (bySite: boolean) => {
+    let q = supabase
+      .from("backlink_submissions")
+      .select("id, submission_date, submission_url, blog_post_label, blog_post_url, topic_name, assigned_to, verification_status, verification_note")
+      .eq("website_id", websiteId)
+      .eq("project_id", projectId)
+      .order("submission_date", { ascending: false });
+    if (bySite && site) q = q.eq("website", site);
+    if (range.start) q = q.gte("submission_date", range.start);
+    if (range.end) q = q.lte("submission_date", range.end);
+    return q;
+  };
+  let listRes = await listQuery(true);
+  if (listRes.error && isMissingColumn(listRes.error.message)) listRes = await listQuery(false);
+  const { data: subsData } = listRes;
   type Row = {
     id: string; submission_date: string; submission_url: string; blog_post_label: string; blog_post_url: string | null;
     topic_name: string | null; assigned_to: string | null; verification_status: string; verification_note: string | null;

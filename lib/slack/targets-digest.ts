@@ -12,6 +12,8 @@ import type { DashboardTarget } from "@/lib/team-targets/types";
 import { slackMention } from "@/lib/slack/members";
 
 const DUE_SOON_DAYS = 3;
+/** TT-16: a target whose notes start with "Daily reminder" is a nudge, never "behind". */
+const isReminder = (t: DashboardTarget) => /^\s*daily reminder/i.test(t.detail ?? "");
 const BEHIND: DashboardTarget["status"][] = ["behind", "far_behind"];
 
 const dayLabel = (iso: string) =>
@@ -44,11 +46,13 @@ export async function buildTargetsDigest(
 
   const behind: Line[] = [];
   const due: Line[] = [];
+  const reminders: Line[] = [];
   const dueSoonEnd = addDays(today, DUE_SOON_DAYS);
 
   for (const mt of m.targets) {
     if (!mt.ownerId) continue;
     const who = { ownerId: mt.ownerId, ownerName: mt.ownerName, coNames: [mt.coOwnerName, mt.coOwner2Name] };
+    if (isReminder(mt)) { reminders.push({ ...who, text: mt.task }); continue; }
 
     // Due in the next 3 days (one-time, not finished) - listed here, not under "behind".
     if (mt.oneTime && mt.dueDate && mt.dueDate >= today && mt.dueDate <= dueSoonEnd) {
@@ -75,7 +79,7 @@ export async function buildTargetsDigest(
     });
   }
 
-  if (!behind.length && !due.length) return null;
+  if (!behind.length && !due.length) return null; // reminders alone don't warrant a post
 
   const section = (title: string, lines: Line[]) => {
     const people = new Map<string, Line[]>();
@@ -94,6 +98,9 @@ export async function buildTargetsDigest(
   const parts = [`:clipboard: *Team Targets — ${dayLabel(today)}*`];
   if (behind.length) parts.push(section(":red_circle: Behind pace", behind));
   if (due.length) parts.push(section(`:alarm_clock: Due in the next ${DUE_SOON_DAYS} days`, due));
+  if (reminders.length) {
+    parts.push(`*:repeat: Daily*\n${reminders.map((r) => `${slackMention(r.ownerName)} ${r.text}`).join("\n")}`);
+  }
   parts.push(`<${appUrl.replace(/\/$/, "")}/dashboard/team-targets|Open Team Targets →>`);
   return { text: parts.join("\n\n"), behind: behind.length, due: due.length };
 }

@@ -13,7 +13,11 @@
 //   "Publish Reddit citations"         -> Reddit Citations marked published
 //   "... influencer ..."               -> Influencer Collabs whose post date has passed
 //   "Find N blog-submission platforms" -> platforms added on Backlink Submissions
-//   "... new blog cluster ..."         -> Blog Clusters the person owns, by creation
+//   "... new blog cluster ..." (one-time) -> Blog Clusters the person owns, by creation
+//   "... new blog cluster ..." (cadence)  -> posts the person WROTE that got a staging/
+//                                            live link, dated when it was added (TT-14)
+//   Blog-submission targets count their own website: "... Airtask" -> Airtask,
+//   otherwise We360 (TT-15).
 //
 // Each item goes to the target its person OWNS; only when they own none for that
 // source does it fall back to a target they co-own (so one item is never counted
@@ -28,9 +32,9 @@ import type { Period } from "@/lib/team-targets/period";
 
 export type SourceKey =
   | "backlinks" | "blog_submissions" | "linkedin_articles" | "reddit_added" | "reddit_published"
-  | "influencer" | "platforms" | "clusters";
+  | "influencer" | "platforms" | "clusters" | "posts";
 
-export interface SourceRule { key: SourceKey; paid?: boolean; minDr?: number | null }
+export interface SourceRule { key: SourceKey; paid?: boolean; minDr?: number | null; website?: "we360" | "airtask" }
 
 /** Where each source lives - shown on the log ("From Backlink Submissions"). */
 export const SOURCE_PAGE: Record<SourceKey, string> = {
@@ -42,6 +46,7 @@ export const SOURCE_PAGE: Record<SourceKey, string> = {
   influencer: "Influencer Collabs",
   platforms: "Backlink Submissions",
   clusters: "Blog Clusters",
+  posts: "Blog Clusters",
 };
 
 /** Backlink targets keep their own helper - the Executive dashboard uses it. */
@@ -55,18 +60,19 @@ export function backlinkRuleFor(task: string): { paid: boolean; minDr: number | 
   return null;
 }
 
-export function sourceRuleFor(task: string): SourceRule | null {
+export function sourceRuleFor(task: string, opts: { oneTime?: boolean | null } = {}): SourceRule | null {
   const t = task.trim();
   const bl = backlinkRuleFor(t);
   if (bl) return { key: "backlinks", paid: bl.paid, minDr: bl.minDr };
   if (/keyword plan/i.test(t)) return null; // a hand-off doc, not the work itself
   if (/^find\b/i.test(t) && /platforms?/i.test(t) && /submission/i.test(t)) return { key: "platforms" };
-  if (/\bblog[\s-]*submissions?\b/i.test(t)) return { key: "blog_submissions" };
+  if (/\bblog[\s-]*submissions?\b/i.test(t)) return { key: "blog_submissions", website: /airtask/i.test(t) ? "airtask" : "we360" };
   if (/^linked\s*in\s+articles?$/i.test(t)) return { key: "linkedin_articles" };
   if (/^publish\s+reddit\s+citations?$/i.test(t)) return { key: "reddit_published" };
   if (/^reddit\s+citations?$/i.test(t)) return { key: "reddit_added" };
   if (/\binfluencer/i.test(t)) return { key: "influencer" };
-  if (/\bnew\s+blog\s+cluster\b/i.test(t)) return { key: "clusters" };
+  // One-time = the old "create 1 cluster" (Nov); a cadence = posts written (TT-14).
+  if (/\bnew\s+blog\s+cluster\b/i.test(t)) return { key: opts.oneTime ? "clusters" : "posts" };
   return null;
 }
 
@@ -80,7 +86,7 @@ export interface AutoLog {
   dedupe_link: string | null;
 }
 
-interface TargetLite { id: string; task: string; owner_id: string | null; co_owner_id: string | null; co_owner_2_id?: string | null }
+interface TargetLite { id: string; task: string; owner_id: string | null; co_owner_id: string | null; co_owner_2_id?: string | null; one_time?: boolean | null }
 
 /** One unit of work found on a source page. person = who gets the credit (null = any target owner). */
 interface SourceItem {
@@ -117,10 +123,22 @@ async function backlinkItems(db: SupabaseClient, projectId: string, period: Peri
   return out;
 }
 
-async function submissionItems(db: SupabaseClient, projectId: string, period: Period, linkedin: boolean): Promise<SourceItem[]> {
-  const { data, error } = await db.from("backlink_submissions")
-    .select("id, submission_date, submission_url, assigned_to, created_by, verification_status, verification_note, topic_name, backlink_websites ( domain, removed_at )")
-    .eq("project_id", projectId).gte("submission_date", period.start).lte("submission_date", period.end).limit(10000);
+async function submissionItems(db: SupabaseClient, projectId: string, period: Period, linkedin: boolean, website: "we360" | "airtask"): Promise<SourceItem[]> {
+  const COLS = "id, submission_date, submission_url, assigned_to, created_by, verification_status, verification_note, topic_name, backlink_websites ( domain, removed_at )";
+  const sel = (cols: string, byWebsite: boolean) => {
+    let q = db.from("backlink_submissions").select(cols)
+      .eq("project_id", projectId).gte("submission_date", period.start).lte("submission_date", period.end);
+    if (byWebsite) q = q.eq("website", website);
+    return q.limit(10000);
+  };
+  // TT-15: each submission is for We360 or Airtask (migration 20261201000001);
+  // before it, every submission is We360.
+  let res = await sel(`${COLS}, website`, true);
+  if (res.error && /website/i.test(res.error.message)) {
+    if (website === "airtask") return [];
+    res = await sel(COLS, false);
+  }
+  const { data, error } = res;
   if (error || !data) return [];
   type Row = {
     id: string; submission_date: string; submission_url: string; assigned_to: string | null; created_by: string | null;
@@ -197,6 +215,18 @@ async function platformItems(db: SupabaseClient, projectId: string, period: Peri
     .map((w) => ({ id: w.id, person: w.created_by, date: istDate(w.created_at), link: w.domain, note: "New submission platform", status: "owner_verified" as const }));
 }
 
+/** TT-14: posts a person wrote that got a staging or live link, dated when the link was added. */
+async function postItems(db: SupabaseClient, projectId: string, period: Period): Promise<SourceItem[]> {
+  const { data, error } = await db.from("topic_cluster_items").select("id, title, writer_id, published_url, published_at")
+    .eq("project_id", projectId).not("published_url", "is", null)
+    .gte("published_at", tsFrom(period)).lte("published_at", tsTo(period)).limit(5000);
+  if (error || !data) return [];
+  type Row = { id: string; title: string; writer_id: string | null; published_url: string | null; published_at: string | null };
+  return (data as Row[])
+    .filter((p) => p.writer_id && p.published_at)
+    .map((p) => ({ id: p.id, person: p.writer_id, date: istDate(p.published_at!), link: p.published_url, note: p.title, status: "owner_verified" as const }));
+}
+
 async function clusterItems(db: SupabaseClient, projectId: string, period: Period): Promise<SourceItem[]> {
   const { data, error } = await db.from("topic_clusters").select("id, cluster_name, owner_id, created_at")
     .eq("project_id", projectId).gte("created_at", tsFrom(period)).lte("created_at", tsTo(period));
@@ -211,25 +241,28 @@ async function clusterItems(db: SupabaseClient, projectId: string, period: Perio
 export async function sourceLogs(
   db: SupabaseClient, projectId: string, period: Period, targets: TargetLite[], now: Date = new Date(),
 ): Promise<AutoLog[]> {
-  const ruled = targets.map((t) => ({ t, rule: sourceRuleFor(t.task) })).filter((x): x is { t: TargetLite; rule: SourceRule } => !!x.rule);
+  const ruled = targets.map((t) => ({ t, rule: sourceRuleFor(t.task, { oneTime: t.one_time }) })).filter((x): x is { t: TargetLite; rule: SourceRule } => !!x.rule);
+  const cacheKey = (r: SourceRule) =>
+    r.key === "backlinks" ? `backlinks|${r.paid}|${r.minDr}` : r.key === "blog_submissions" ? `blog_submissions|${r.website}` : r.key;
   if (!ruled.length) return [];
 
   // Load each source once (backlinks vary by rule, so key those by rule).
   const cache = new Map<string, Promise<SourceItem[]>>();
   const load = (rule: SourceRule): Promise<SourceItem[]> => {
-    const ck = rule.key === "backlinks" ? `backlinks|${rule.paid}|${rule.minDr}` : rule.key;
+    const ck = cacheKey(rule);
     if (!cache.has(ck)) {
       const p = (async () => {
         try {
           switch (rule.key) {
             case "backlinks": return await backlinkItems(db, projectId, period, rule);
-            case "blog_submissions": return await submissionItems(db, projectId, period, false);
-            case "linkedin_articles": return await submissionItems(db, projectId, period, true);
+            case "blog_submissions": return await submissionItems(db, projectId, period, false, rule.website ?? "we360");
+            case "linkedin_articles": return await submissionItems(db, projectId, period, true, "we360");
             case "reddit_added": return await redditItems(db, projectId, period, false);
             case "reddit_published": return await redditItems(db, projectId, period, true);
             case "influencer": return await influencerItems(db, projectId, period, now);
             case "platforms": return await platformItems(db, projectId, period);
             case "clusters": return await clusterItems(db, projectId, period);
+            case "posts": return await postItems(db, projectId, period);
           }
         } catch { return []; }
       })();
@@ -241,7 +274,7 @@ export async function sourceLogs(
   const out: AutoLog[] = [];
   const byKey = new Map<string, { t: TargetLite; rule: SourceRule }[]>();
   for (const x of ruled) {
-    const k = x.rule.key === "backlinks" ? `backlinks|${x.rule.paid}|${x.rule.minDr}` : x.rule.key;
+    const k = cacheKey(x.rule);
     byKey.set(k, [...(byKey.get(k) ?? []), x]);
   }
   for (const group of byKey.values()) {
@@ -251,7 +284,11 @@ export async function sourceLogs(
       // Who gets it: targets the person owns, else ones they co-own. A person-less
       // item (a published Reddit citation) goes to every target of this source.
       let hits = item.person ? group.filter((g) => g.t.owner_id === item.person) : group;
-      if (item.person && !hits.length) hits = group.filter((g) => g.t.co_owner_id === item.person || g.t.co_owner_2_id === item.person);
+      // Posts count for the writer's OWN target only: a co-owner (e.g. Lawrance on
+      // everyone's cluster target) must not credit their posts to all of them.
+      if (item.person && !hits.length && group[0].rule.key !== "posts") {
+        hits = group.filter((g) => g.t.co_owner_id === item.person || g.t.co_owner_2_id === item.person);
+      }
       for (const { t } of hits) {
         out.push({
           id: `auto-${t.id}-${item.id}`, target_id: t.id, log_date: item.date, link: item.link, quantity: 1, note: item.note,
