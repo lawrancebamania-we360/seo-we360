@@ -194,7 +194,7 @@ export function AddLogDialog({
                               <label className={cn("flex cursor-pointer items-center gap-2.5 px-2.5 py-2 text-[13px] hover:bg-muted/50", on && "bg-[#5B45E0]/5")}>
                                 <Checkbox checked={on} onCheckedChange={(v) => { toggle(t.id, !!v); setError(null); }} />
                                 <span className="min-w-0 flex-1 truncate text-foreground" title={t.task}>{t.task}</span>
-                                {co && <span className="shrink-0 rounded-full border border-border bg-muted/50 px-1.5 text-[10px] font-semibold text-muted-foreground" title={`Owned by ${t.ownerName ?? "someone else"}`}>Co-owner</span>}
+                                {co && <span className="shrink-0 rounded-full border border-border bg-muted/50 px-1.5 text-[10px] font-semibold text-muted-foreground" title={`Owned by ${t.ownerName ?? "someone else"}`}>Co-owner{t.ownerName ? ` · ${t.ownerName.split(" ")[0]}` : ""}</span>}
                                 {t.logMode === "count" && <span className="shrink-0 text-[10.5px] text-muted-foreground">count</span>}
                               </label>
                             </li>
