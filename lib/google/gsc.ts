@@ -281,7 +281,14 @@ export async function getGscUrlSnapshot(siteUrl: string, pageUrl: string, daysAg
         startDate: dateOffset(daysAgo),
         endDate: dateOffset(3), // GSC has a ~3-day reporting lag, same as queryRange/getGscUrlAggregates
         dimensions: ["query"],
-        dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "equals", expression: pageUrl }] }],
+        // TT-25: match the page however Search Console spells it (www / non-www,
+        // trailing slash) - an exact match on the wrong spelling returns nothing.
+        dimensionFilterGroups: [{ filters: [(() => {
+          const rx = pageUrlRegex(pageUrl);
+          return rx
+            ? { dimension: "page", operator: "includingRegex", expression: rx }
+            : { dimension: "page", operator: "equals", expression: pageUrl };
+        })()] }],
         rowLimit: 25,
       }),
       signal: AbortSignal.timeout(15000),

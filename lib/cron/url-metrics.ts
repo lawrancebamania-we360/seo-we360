@@ -25,7 +25,9 @@ import { getGscUrlSnapshot } from "@/lib/google/gsc";
 
 const PROJECT_ID = "11111111-1111-4111-8111-000000000001";
 const GA4_PROPERTY_ID = "273620287";
-const GSC_SITE_URL = "https://we360.ai/";
+// TT-25: the domain property holds the data (the old https://we360.ai/ URL-prefix
+// property had almost none, so every snapshot showed 0 Google clicks).
+const GSC_SITE_URL = "sc-domain:we360.ai";
 const SITEMAP_URL = "https://we360.ai/sitemap.xml";
 export const PERIODS = [30, 60, 90] as const;
 
