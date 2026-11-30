@@ -6,6 +6,7 @@
 // not; Delete removes a miskeyed row.
 
 import { useState } from "react";
+import { RankingPosts } from "@/components/sections/team-targets/ranking-posts";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Check, ExternalLink, Link2, Loader2, RefreshCw, Trash2 } from "lucide-react";
@@ -86,8 +87,10 @@ export function TargetDrawer({
           </div>
         )}
 
+        {target.ranking && <RankingPosts posts={target.ranking} />}
+
         <div className="border-t border-border px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {logs.length} logged this period
+          {target.ranking ? `${logs.filter((l) => !l.auto).length} remarks · ${logs.filter((l) => l.auto).length} counted` : `${logs.length} logged this period`}
         </div>
 
         {logs.length === 0 ? (

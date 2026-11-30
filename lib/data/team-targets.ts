@@ -21,7 +21,9 @@ import {
 } from "@/lib/team-targets/period";
 import { addDays } from "@/lib/team-targets/week";
 import { isVerified, isAwaiting } from "@/lib/team-targets/types";
-import { sourceLogs } from "@/lib/team-targets/sources";
+import { sourceLogs, sourceRuleFor } from "@/lib/team-targets/sources";
+import { getOwnedPostsRanking } from "@/lib/team-targets/ranking";
+import type { RankingPost } from "@/lib/team-targets/types";
 import { linkKey } from "@/lib/team-targets/parse";
 import type {
   TargetFrequency, LogVerification, LogMode, TargetLog, DashboardTarget,
@@ -126,11 +128,23 @@ export async function getTeamTargetsDashboard(
     .order("log_date", { ascending: true });
   // Work recorded on other dashboard pages counts on its own (TT-1). A hand log
   // of the same item (same link) on the same target is dropped, not double-counted.
-  const autoLogs = await sourceLogs(supabase, projectId, period, targets, now);
+  // TT-22/23: rankings of the posts in each "ranked" target owner's clusters,
+  // worked out once and used for both the count and the drawer's post list.
+  const rankingTargets = targets.filter((t) => sourceRuleFor(t.task, { oneTime: t.one_time })?.key === "ranking");
+  const rankingIds = new Set(rankingTargets.map((t) => t.id));
+  let rankingByOwner = new Map<string, RankingPost[]>();
+  if (rankingTargets.length) {
+    const rp = clipToEffective(rankingTargets[0], period) ?? period;
+    const owners = [...new Set(rankingTargets.map((t) => t.owner_id).filter((o): o is string => !!o))];
+    rankingByOwner = await getOwnedPostsRanking(supabase, projectId, owners, rp).catch(() => new Map());
+  }
+  const autoLogs = await sourceLogs(supabase, projectId, period, targets, now, { ranking: rankingByOwner });
   const autoKeys = new Set(autoLogs.map((l) => (l.dedupe_link ? `${l.target_id}|${linkKey(l.dedupe_link)}` : null)).filter(Boolean));
   const manualLogs = ((logsData ?? []) as LogDb[])
     .filter((l) => targetIds.has(l.target_id))
-    .filter((l) => !(l.link && autoKeys.has(`${l.target_id}|${linkKey(l.link)}`)));
+    // On a "ranked" target a hand log is a REMARK about a post: kept, but adds nothing.
+    .map((l) => (rankingIds.has(l.target_id) ? { ...l, quantity: 0, verification_reason: "Remark - doesn't add to the count." } : l))
+    .filter((l) => rankingIds.has(l.target_id) || !(l.link && autoKeys.has(`${l.target_id}|${linkKey(l.link)}`)));
   const logs = [...manualLogs, ...autoLogs].sort((a, b) => a.log_date.localeCompare(b.log_date));
 
   const ids = new Set<string>();
@@ -176,6 +190,7 @@ export async function getTeamTargetsDashboard(
       paceCompletion: cap(expToDate, expPeriod),
       status: targetStatus(done, expPeriod, expToDate, tEnded),
       needsAttention: needs,
+      ranking: rankingIds.has(t.id) ? withRemarks(rankingByOwner.get(t.owner_id ?? "") ?? [], tl, nameOf) : undefined,
       logs: tl.slice().reverse().map((l): TargetLog => ({
         id: l.id, logDate: l.log_date, link: l.link, quantity: l.quantity, note: l.note,
         status: l.verification_status, reason: l.verification_reason, kind: l.verification_kind,
@@ -327,4 +342,16 @@ function buildBurnup(allTargets: TargetDb[], logs: LogDb[], period: Period, now:
     cur = addDays(cur, 1); idx++;
   }
   return points;
+}
+
+/** TT-24: attach each post's remarks (hand logs on the "ranked" target that link to it). */
+function withRemarks(posts: RankingPost[], logs: LogDb[], nameOf: (id: string | null) => string | null): RankingPost[] {
+  const byKey = new Map<string, RankingPost["remarks"]>();
+  for (const l of logs) {
+    if (l.auto || !l.link) continue;
+    const k = linkKey(l.link);
+    if (!k) continue;
+    byKey.set(k, [...(byKey.get(k) ?? []), { date: l.log_date, note: l.note, link: l.link, by: nameOf(l.reported_by) }]);
+  }
+  return posts.map((p) => ({ ...p, remarks: p.url ? byKey.get(linkKey(p.url) ?? "") ?? [] : [] }));
 }

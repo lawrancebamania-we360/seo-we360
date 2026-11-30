@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { getClusterPostsRanking } from "@/lib/team-targets/ranking";
+import { createClient } from "@/lib/supabase/server";
 import { ArrowLeft } from "lucide-react";
 import { requireSection } from "@/lib/auth/get-user";
 import { getBlogClusterDetail } from "@/lib/data/blog-clusters";
@@ -24,12 +26,18 @@ export default async function BlogClusterDetailPage({ params }: { params: Promis
   const ctx = await requireSection("sprint");
   if (!ctx.activeProject) return <EmptyProjectState canCreate={ctx.canManageProjects} />;
 
-  const [cluster, members, gsc] = await Promise.all([
+  // TT-24: how each post is getting found this month (Google + AI), from the daily snapshots.
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const [cluster, members, gsc, rankingMap] = await Promise.all([
     getBlogClusterDetail(ctx.activeProject.id, id),
     getTeamMembers(),
     getClusterGscData(ctx.activeProject.id, id),
+    createClient().then((db) => getClusterPostsRanking(db, ctx.activeProject!.id, id, { start: `${today.slice(0, 7)}-01`, end: today })).catch(() => new Map()),
   ]);
   if (!cluster) notFound();
+  const ranking = Object.fromEntries([...rankingMap.entries()].map(([itemId, r]) => [itemId, {
+    status: r.status, position: r.position, clicks: r.clicks, aiVisits: r.aiVisits, gettingTraffic: r.gettingTraffic, bestQuery: r.bestQuery,
+  }]));
 
   return (
     <div className="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10 space-y-5 max-w-[1800px] w-full mx-auto">
@@ -69,6 +77,7 @@ export default async function BlogClusterDetailPage({ params }: { params: Promis
         members={members}
         canManage={ctx.canManageTeam}
         siteDomain={ctx.activeProject.domain}
+        ranking={ranking}
       />
 
       <ClusterGscPanel

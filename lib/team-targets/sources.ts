@@ -29,10 +29,12 @@ import { isMissingColumn } from "@/lib/ai-citation/run-state";
 import { addDays, todayIst } from "@/lib/team-targets/week";
 import type { LogVerification, TargetLog } from "@/lib/team-targets/types";
 import type { Period } from "@/lib/team-targets/period";
+import type { RankingPost } from "@/lib/team-targets/types";
+import { getOwnedPostsRanking } from "@/lib/team-targets/ranking";
 
 export type SourceKey =
   | "backlinks" | "blog_submissions" | "linkedin_articles" | "reddit_added" | "reddit_published"
-  | "influencer" | "platforms" | "clusters" | "posts";
+  | "influencer" | "platforms" | "clusters" | "posts" | "ranking";
 
 export interface SourceRule { key: SourceKey; paid?: boolean; minDr?: number | null; website?: "we360" | "airtask" }
 
@@ -47,6 +49,7 @@ export const SOURCE_PAGE: Record<SourceKey, string> = {
   platforms: "Backlink Submissions",
   clusters: "Blog Clusters",
   posts: "Blog Clusters",
+  ranking: "Google + AI search",
 };
 
 /** Backlink targets keep their own helper - the Executive dashboard uses it. */
@@ -65,6 +68,8 @@ export function sourceRuleFor(task: string, opts: { oneTime?: boolean | null } =
   const bl = backlinkRuleFor(t);
   if (bl) return { key: "backlinks", paid: bl.paid, minDr: bl.minDr };
   if (/keyword plan/i.test(t)) return null; // a hand-off doc, not the work itself
+  // TT-23: "Get your ... posts ranked" - posts in the person's clusters that reach Ranking.
+  if (/\bposts?\s+ranked\b/i.test(t)) return { key: "ranking" };
   if (/^find\b/i.test(t) && /platforms?/i.test(t) && /submission/i.test(t)) return { key: "platforms" };
   if (/\bblog[\s-]*submissions?\b/i.test(t)) return { key: "blog_submissions", website: /airtask/i.test(t) ? "airtask" : "we360" };
   if (/^linked\s*in\s+articles?$/i.test(t)) return { key: "linkedin_articles" };
@@ -240,6 +245,8 @@ async function clusterItems(db: SupabaseClient, projectId: string, period: Perio
 /** Every auto log for these targets in the period. Best-effort: a missing table yields none. */
 export async function sourceLogs(
   db: SupabaseClient, projectId: string, period: Period, targets: TargetLite[], now: Date = new Date(),
+  /** Pre-computed post rankings (ownerId -> posts) so the caller can reuse them. */
+  opts: { ranking?: Map<string, RankingPost[]> } = {},
 ): Promise<AutoLog[]> {
   const ruled = targets.map((t) => ({ t, rule: sourceRuleFor(t.task, { oneTime: t.one_time }) })).filter((x): x is { t: TargetLite; rule: SourceRule } => !!x.rule);
   const cacheKey = (r: SourceRule) =>
@@ -263,6 +270,16 @@ export async function sourceLogs(
             case "platforms": return await platformItems(db, projectId, period);
             case "clusters": return await clusterItems(db, projectId, period);
             case "posts": return await postItems(db, projectId, period);
+            case "ranking": {
+              const owners = ruled.filter((x) => x.rule.key === "ranking").map((x) => x.t.owner_id).filter((o): o is string => !!o);
+              const map = opts.ranking ?? await getOwnedPostsRanking(db, projectId, owners, period);
+              return [...map.entries()].flatMap(([owner, posts]) => posts
+                .filter((p) => p.counted && p.reachedOn)
+                .map((p) => ({
+                  id: p.itemId, person: owner, date: p.reachedOn!, link: p.url, note: p.title, status: "owner_verified" as const,
+                  reason: `Ranking since ${p.reachedOn}: Google position ${p.position ?? "-"}${p.aiVisits ? `, ${p.aiVisits} AI visit${p.aiVisits === 1 ? "" : "s"}` : ""}.`,
+                })));
+            }
           }
         } catch { return []; }
       })();

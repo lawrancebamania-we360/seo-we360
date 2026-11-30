@@ -58,6 +58,30 @@ export interface TargetLog {
   autoSource?: string | null;
 }
 
+// TT-22: one post's ranking (Google + AI) in a person's owned clusters.
+export type RankingStatus = "ranking" | "moving" | "not_yet" | "not_live";
+export interface RankingPost {
+  itemId: string;
+  title: string;
+  clusterName: string;
+  /** The live page, or null when it isn't live (staging only sees internal visitors). */
+  url: string | null;
+  status: RankingStatus;
+  /** Reached Ranking at some point in the period - stays counted. */
+  counted: boolean;
+  reachedOn: string | null;
+  /** Google avg position, latest 30 days (null = no Google data). */
+  position: number | null;
+  /** Position on the first snapshot of the period. */
+  baselinePosition: number | null;
+  bestQuery: { query: string; position: number } | null;
+  clicks: number;
+  aiVisits: number;
+  gettingTraffic: boolean;
+  /** The person's remarks on this post (manual logs with its link). */
+  remarks: { date: string; note: string | null; link: string | null; by: string | null }[];
+}
+
 export interface DashboardTarget {
   id: string;
   task: string;
@@ -91,6 +115,8 @@ export interface DashboardTarget {
   status: TargetStatus;
   needsAttention: number;
   logs: TargetLog[];
+  /** TT-24: for a "Get your ... posts ranked" target - the person's posts and how each ranks. */
+  ranking?: RankingPost[];
 }
 
 export interface PersonRollup {

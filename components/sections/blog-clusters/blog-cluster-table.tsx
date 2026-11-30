@@ -134,7 +134,14 @@ async function copyText(text: string, successMessage: string) {
   }
 }
 
-export function BlogClusterTable({ clusterName, clusterId, hub = null, items, projectId, members, canManage, siteDomain }: {
+/** TT-24: a post's Google + AI ranking this month. */
+export interface PostRankingCell {
+  status: "ranking" | "moving" | "not_yet" | "not_live";
+  position: number | null; clicks: number; aiVisits: number; gettingTraffic: boolean;
+  bestQuery: { query: string; position: number } | null;
+}
+
+export function BlogClusterTable({ clusterName, clusterId, hub = null, items, projectId, members, canManage, siteDomain, ranking = {} }: {
   clusterName: string;
   clusterId: string;
   hub?: CopyHub | null;
@@ -143,6 +150,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
   members: Member[];
   canManage: boolean;
   siteDomain: string;
+  ranking?: Record<string, PostRankingCell>;
 }) {
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<ContentKind | "all">("all");
@@ -215,6 +223,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
               <th className="px-3 py-2.5 font-semibold">Title</th>
               <th className="px-3 py-2.5 font-semibold">Type</th>
               <th className="px-3 py-2.5 font-semibold">Status</th>
+              <th className="px-3 py-2.5 font-semibold" title="Google + AI search this month: Ranking = Google top 10 or AI visits; Moving = up 3+ places">Ranking</th>
               <th className="px-3 py-2.5 font-semibold">Funnel</th>
               <th className="px-3 py-2.5 font-semibold">Primary keyword</th>
               <th className="px-3 py-2.5 font-semibold text-right">Vol/mo</th>
@@ -224,7 +233,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
           <tbody>
             {shown.length === 0 && (
               <tr>
-                <td colSpan={canManage ? 8 : 7} className="px-3 py-8 text-center text-sm text-muted-foreground">
+                <td colSpan={canManage ? 9 : 8} className="px-3 py-8 text-center text-sm text-muted-foreground">
                   No posts match {q.trim() ? `"${q}"` : "that filter"}.
                 </td>
               </tr>
@@ -255,6 +264,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
                   <KindSelect projectId={projectId} itemId={it.id} kind={it.kind} />
                 </td>
                 <td className="px-3 py-2.5"><PublishStateBadge state={it.publishState} liveUrl={it.liveUrl} /></td>
+                <td className="px-3 py-2.5"><RankingCell r={ranking[it.id]} /></td>
                 <td className="px-3 py-2.5">
                   {it.funnelStage ? (
                     <Badge variant="outline" className={cn("text-[10px]", FUNNEL_TONE[it.funnelStage.toLowerCase()] ?? "")}>
@@ -423,6 +433,32 @@ function DetailSection({ label, children }: { label: string; children: React.Rea
     <div className="rounded-lg border p-3">
       <div className="mb-1.5 text-[11px] uppercase tracking-wider text-muted-foreground">{label}</div>
       <div className="text-[13px] leading-relaxed text-foreground">{children}</div>
+    </div>
+  );
+}
+
+const RANKING_CHIP: Record<PostRankingCell["status"], { label: string; cls: string }> = {
+  ranking: { label: "Ranking", cls: "border-success-300/60 bg-success-500/10 text-success-700 dark:text-success-400" },
+  moving: { label: "Moving", cls: "border-[#5B45E0]/40 bg-[#5B45E0]/10 text-[#5B45E0] dark:text-[#7B62FF]" },
+  not_yet: { label: "Not yet", cls: "border-border bg-muted/40 text-muted-foreground" },
+  not_live: { label: "Not live", cls: "border-border bg-muted/20 text-muted-foreground/80" },
+};
+
+/** TT-24: ranking chip + Google position / clicks / AI visits on hover. */
+function RankingCell({ r }: { r?: PostRankingCell }) {
+  if (!r) return <span className="text-[11px] text-muted-foreground">—</span>;
+  const c = RANKING_CHIP[r.status];
+  const tip = r.status === "not_live" ? "No live page yet"
+    : [`Google ${r.position != null ? `#${r.position}` : "—"} (last 30 days)`, r.bestQuery ? `best "${r.bestQuery.query}" #${r.bestQuery.position}` : null,
+      `${r.clicks} clicks`, `${r.aiVisits} AI visits`].filter(Boolean).join(" · ");
+  return (
+    <div className="flex flex-col items-start gap-0.5" title={tip}>
+      <span className={cn("rounded-full border px-2 py-0.5 text-[10.5px] font-semibold", c.cls)}>{c.label}</span>
+      {r.status !== "not_live" && (
+        <span className="font-mono text-[10.5px] text-muted-foreground">
+          {r.position != null ? `#${r.position}` : "—"} · {r.clicks} clk{r.aiVisits ? ` · ${r.aiVisits} AI` : ""}
+        </span>
+      )}
     </div>
   );
 }
