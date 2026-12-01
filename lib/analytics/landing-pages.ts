@@ -1,9 +1,11 @@
 // AN-1: which pages are paid-ad landing pages, so the Analytics nav (and the
 // Executive traffic goal) can leave out the sessions that START on them.
 //
-// ONLY the confirmed ad copies count as landing pages: root-level numbered
-// copies of the product pages (/employee-monitoring-software-1/, -2/ ...,
-// /project-management-software-2/ ...) plus any page added to LANDING_PAGES.
+// AN-4: a landing page is any page in the CMS (Payload, cms.we360.ai) "Landing
+// Pages" collection that is set to noindex, plus the numbered ad copies of the
+// product pages (/employee-monitoring-software-1/, -2/ ...). The CMS needs the
+// same keys the Astro build uses (PAYLOAD_API_KEY + CF_ACCESS_CLIENT_ID/SECRET);
+// without them, or if the CMS can't be read, the confirmed list below is used.
 // "Not in the sitemap" is NOT enough on its own: that also catches /downloads/
 // (customers getting the app), old blog posts moved to the root, the privacy
 // policy and free tools - real, unpaid traffic. Those are reported as
@@ -13,8 +15,12 @@
 
 /** Numbered ad copies of these root product pages are landing pages. */
 const LANDING_BASES = ["employee-monitoring-software", "project-management-software"];
-/** Other confirmed landing pages (root-level slugs, no slashes). Add only what the team confirms. */
-const LANDING_PAGES = new Set<string>([]);
+/** Confirmed noindex landing pages (CMS Landing Pages, checked 2026-12-01) - the fallback list. */
+const CONFIRMED_LANDING = [
+  "employee-monitoring-software", "employee-monitoring-software-2", "employee-monitoring-software-4",
+  "project-management-software-2", "productivity-tracking",
+];
+const CMS_URL = (process.env.PAYLOAD_API_URL || "https://cms.we360.ai").replace(/\/$/, "");
 
 const SITEMAP_URL = "https://www.we360.ai/sitemap_index.xml";
 const SITE_HOSTS = new Set(["we360.ai", "www.we360.ai"]);
@@ -24,6 +30,8 @@ const TTL_MS = 6 * 60 * 60 * 1000;
 export const ROOT_PAGE_REGEX = "^/[^/]+/?$";
 
 export interface LandingMatcher {
+  /** true = the landing pages were read from the CMS; false = the confirmed fallback list. */
+  fromCms: boolean;
   /** path = a GA4 landingPage / pagePath (query string allowed); host = GA4 hostName, when known. */
   isLanding: (path: string, host?: string | null) => boolean;
   /** A root-level site page that isn't in the sitemap and isn't a confirmed landing page - still counted, listed for review. */
@@ -33,6 +41,29 @@ export interface LandingMatcher {
 }
 
 let cache: { at: number; paths: Set<string> | null } | null = null;
+let cmsCache: { at: number; slugs: Set<string>; fromCms: boolean } | null = null;
+
+/** Slugs of the CMS Landing Pages set to noindex (or the confirmed list if the CMS can't be read). */
+async function landingSlugs(): Promise<{ slugs: Set<string>; fromCms: boolean }> {
+  if (cmsCache && Date.now() - cmsCache.at < TTL_MS) return cmsCache;
+  let out = { slugs: new Set(CONFIRMED_LANDING), fromCms: false };
+  const key = process.env.PAYLOAD_API_KEY;
+  if (key) {
+    try {
+      const headers: Record<string, string> = { Authorization: `users API-Key ${key}` };
+      if (process.env.CF_ACCESS_CLIENT_ID) headers["CF-Access-Client-Id"] = process.env.CF_ACCESS_CLIENT_ID;
+      if (process.env.CF_ACCESS_CLIENT_SECRET) headers["CF-Access-Client-Secret"] = process.env.CF_ACCESS_CLIENT_SECRET;
+      const res = await fetch(`${CMS_URL}/api/landingPages?limit=500&depth=0`, { headers, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      if (res.ok && (res.headers.get("content-type") ?? "").includes("json")) {
+        const j = (await res.json()) as { docs?: { slug?: string; meta?: { noindex?: boolean } }[] };
+        const slugs = (j.docs ?? []).filter((d) => d.slug && d.meta?.noindex === true).map((d) => d.slug!.toLowerCase().replace(/^\/+|\/+$/g, ""));
+        if (slugs.length) out = { slugs: new Set(slugs), fromCms: true };
+      }
+    } catch { /* keep the confirmed list */ }
+  }
+  cmsCache = { at: Date.now(), ...out };
+  return out;
+}
 
 export function normalizePath(path: string): string {
   let p = (path ?? "").trim();
@@ -77,12 +108,13 @@ function rootSlug(path: string, host?: string | null): string | null {
 }
 
 export async function getLandingMatcher(): Promise<LandingMatcher> {
-  const paths = await sitemapPaths();
+  const [paths, lp] = await Promise.all([sitemapPaths(), landingSlugs()]);
   const isLanding = (path: string, host?: string | null) => {
     const slug = rootSlug(path, host);
-    return !!slug && (NUMBERED.test(slug) || LANDING_PAGES.has(slug));
+    return !!slug && (NUMBERED.test(slug) || lp.slugs.has(slug));
   };
   return {
+    fromCms: lp.fromCms,
     sitemapOk: !!paths,
     isLanding,
     isUnlisted: (path, host) => {

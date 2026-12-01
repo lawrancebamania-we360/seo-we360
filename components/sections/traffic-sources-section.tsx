@@ -214,7 +214,7 @@ function LandingNote({ organic }: { organic: Ga4OrganicTraffic }) {
       {lp.sessions === 0 ? (
         <p>No sessions started on an ad landing page in this period.</p>
       ) : (
-        <PageList summary={`Not counted: ${lp.sessions.toLocaleString()} sessions that started on ${lp.pages.length} ad landing page${lp.pages.length === 1 ? "" : "s"} (employee-monitoring-software-1, -2 …)`} pages={lp.pages} />
+        <PageList summary={`Not counted: ${lp.sessions.toLocaleString()} sessions that started on ${lp.pages.length} landing page${lp.pages.length === 1 ? "" : "s"} (noindex pages in the CMS Landing Pages)`} pages={lp.pages} />
       )}
       {unlisted.length > 0 && (
         <PageList summary={`Still counted, for review: ${unlisted.reduce((n, p) => n + p.sessions, 0).toLocaleString()} sessions on ${unlisted.length} other pages not in the sitemap`} pages={unlisted} />
