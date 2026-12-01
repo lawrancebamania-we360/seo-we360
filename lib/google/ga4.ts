@@ -515,8 +515,16 @@ export interface Ga4LandingExclusion {
   reason?: string;
 }
 
+// One retry: a slow GA4 reply would otherwise let landing-page sessions back into the total.
 async function rootLandingRows(
   token: string, propertyId: string, startDate: string, endDate: string, dims: string[], metrics: string[] = ["sessions"],
+): Promise<RunReportRow[]> {
+  try { return await rootLandingRowsOnce(token, propertyId, startDate, endDate, dims, metrics); }
+  catch { return rootLandingRowsOnce(token, propertyId, startDate, endDate, dims, metrics); }
+}
+
+async function rootLandingRowsOnce(
+  token: string, propertyId: string, startDate: string, endDate: string, dims: string[], metrics: string[],
 ): Promise<RunReportRow[]> {
   const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`, {
     method: "POST",
@@ -528,7 +536,7 @@ async function rootLandingRows(
       dimensionFilter: { filter: { fieldName: "landingPage", stringFilter: { matchType: "FULL_REGEXP", value: ROOT_PAGE_REGEX } } },
       limit: 10000,
     }),
-    signal: AbortSignal.timeout(15_000),
+    signal: AbortSignal.timeout(20_000),
   });
   if (!res.ok) throw new Error(`GA4 landing-page check failed (${res.status}): ${(await res.text()).slice(0, 160)}`);
   return ((await res.json()) as { rows?: RunReportRow[] }).rows ?? [];
