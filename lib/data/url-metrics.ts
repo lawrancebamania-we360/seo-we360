@@ -9,6 +9,7 @@
 // other consumer) can be reused unchanged.
 
 import { createClient } from "@/lib/supabase/server";
+import { getLandingMatcher } from "@/lib/analytics/landing-pages";
 
 export type MetricWindow = "30d" | "60d" | "90d";
 
@@ -138,8 +139,9 @@ export async function getTopPagesByEngagementRate(
   win: MetricWindow = "30d",
   limit = 20,
 ): Promise<EngagementRateExtremes> {
-  const all = await getLatestUrlMetricWindows(projectId, win);
-  const eligible = all.filter((m) => m.ga_sessions >= ENGAGEMENT_SESSION_FLOOR);
+  const [all, landing] = await Promise.all([getLatestUrlMetricWindows(projectId, win), getLandingMatcher()]);
+  // AN-1: paid-ad landing pages aren't site content - leave them out of the lists.
+  const eligible = all.filter((m) => m.ga_sessions >= ENGAGEMENT_SESSION_FLOOR && !landing.isLanding(m.url));
 
   return {
     mostEngaged: [...eligible].sort((a, b) => b.ga_engagement_rate - a.ga_engagement_rate).slice(0, limit),

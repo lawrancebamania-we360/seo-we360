@@ -1,4 +1,5 @@
 import { getGoogleAccessToken, isGoogleServiceAccountConfigured } from "./auth";
+import { getLandingMatcher, normalizePath, ROOT_PAGE_REGEX, type LandingMatcher } from "@/lib/analytics/landing-pages";
 
 const SCOPE = "https://www.googleapis.com/auth/analytics.readonly";
 
@@ -91,10 +92,15 @@ export async function getGa4WeeklyDelta(propertyId: string | null): Promise<Ga4W
   }
 
   try {
-    const [thisWeek, lastWeek] = await Promise.all([
+    const [thisWeekAll, lastWeekAll, matcher] = await Promise.all([
       runReport(propertyId, "7daysAgo", "today"),
       runReport(propertyId, "14daysAgo", "7daysAgo"),
+      getLandingMatcher(),
     ]);
+    // AN-1: landing pages are not shown as movers or counted in the totals.
+    const notLanding = (r: RunReportRow) => !matcher.isLanding(r.dimensionValues[0]?.value ?? "");
+    const thisWeek = thisWeekAll.filter(notLanding);
+    const lastWeek = lastWeekAll.filter(notLanding);
 
     const thisMap = new Map<string, number>();
     let totalThis = 0;
@@ -440,19 +446,35 @@ export async function getGa4AiReferralTraffic(propertyId: string | null, _projec
     if (!rows) rows = await bySource("28daysAgo", "today", false);
     const priorRows = await bySource("56daysAgo", "28daysAgo", false).catch(() => [] as RunReportRow[]);
 
+    // AN-1: AI-referred sessions that started on a landing page are left out (none if the check fails).
+    const lpBySource = async (start: string, end: string) => {
+      const map = new Map<string, { s: number; c: number }>();
+      try {
+        const m = await getLandingMatcher();
+        for (const r of landingOnly(await rootLandingRows(token, propertyId, start, end, ["sessionSource"], ["sessions", "keyEvents"]), 1, m)) {
+          if (!AI_REFERRER.test(r.key)) continue;
+          const e = map.get(r.key) ?? { s: 0, c: 0 };
+          map.set(r.key, { s: e.s + r.values[0], c: e.c + (r.values[1] ?? 0) });
+        }
+      } catch { map.clear(); }
+      return map;
+    };
+    const [lpNow, lpPrior] = await Promise.all([lpBySource("28daysAgo", "today"), lpBySource("56daysAgo", "28daysAgo")]);
+
     const aiRows = rows.filter((r) => AI_REFERRER.test(r.dimensionValues[0]?.value ?? ""));
     let sessions = 0, conversions = 0, revenue = 0;
     const sources: Ga4AiReferralSource[] = [];
     for (const r of aiRows) {
-      const s = parseInt(r.metricValues[0]?.value ?? "0", 10) || 0;
+      const lp = lpNow.get(r.dimensionValues[0]?.value ?? "") ?? { s: 0, c: 0 };
+      const s = Math.max(0, (parseInt(r.metricValues[0]?.value ?? "0", 10) || 0) - lp.s);
       sessions += s;
-      conversions += parseInt(r.metricValues[1]?.value ?? "0", 10) || 0;
+      conversions += Math.max(0, (parseInt(r.metricValues[1]?.value ?? "0", 10) || 0) - lp.c);
       if (revenueAvailable) revenue += parseFloat(r.metricValues[2]?.value ?? "0") || 0;
       if (s > 0) sources.push({ source: r.dimensionValues[0]?.value ?? "(unknown)", sessions: s });
     }
     const priorSessions = priorRows
       .filter((r) => AI_REFERRER.test(r.dimensionValues[0]?.value ?? ""))
-      .reduce((sum, r) => sum + (parseInt(r.metricValues[0]?.value ?? "0", 10) || 0), 0);
+      .reduce((sum, r) => sum + Math.max(0, (parseInt(r.metricValues[0]?.value ?? "0", 10) || 0) - (lpPrior.get(r.dimensionValues[0]?.value ?? "")?.s ?? 0)), 0);
     const trendPct = priorSessions === 0 ? (sessions > 0 ? 100 : null) : Math.round(((sessions - priorSessions) / priorSessions) * 100);
 
     return {
@@ -474,6 +496,57 @@ export async function getGa4AiReferralTraffic(propertyId: string | null, _projec
 // referrals usually land in Referral / Unassigned in GA4's default grouping, so
 // those are included on purpose. 28-day window = a true "monthly" figure.
 // ============================================================================
+
+// ---- AN-1: sessions that started on a paid-ad landing page --------------
+// The totals queries stay exactly as they were; a second, small query asks GA4
+// only for sessions that STARTED on a root-level page (by the same breakdown +
+// landing page + host), and the ones on landing pages (lib/analytics/
+// landing-pages.ts) are subtracted. If that query fails nothing is subtracted
+// and `landing.applied` is false, so a GA4 hiccup can never drop real traffic.
+
+export interface Ga4LandingExclusion {
+  applied: boolean;
+  /** Sessions left out of the counted total (current window). */
+  sessions: number;
+  /** The landing pages they started on, most sessions first. */
+  pages: { page: string; sessions: number }[];
+  reason?: string;
+}
+
+async function rootLandingRows(
+  token: string, propertyId: string, startDate: string, endDate: string, dims: string[], metrics: string[] = ["sessions"],
+): Promise<RunReportRow[]> {
+  const res = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      dateRanges: [{ startDate, endDate }],
+      dimensions: [...dims, "landingPage", "hostName"].map((name) => ({ name })),
+      metrics: metrics.map((name) => ({ name })),
+      dimensionFilter: { filter: { fieldName: "landingPage", stringFilter: { matchType: "FULL_REGEXP", value: ROOT_PAGE_REGEX } } },
+      limit: 10000,
+    }),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) throw new Error(`GA4 landing-page check failed (${res.status}): ${(await res.text()).slice(0, 160)}`);
+  return ((await res.json()) as { rows?: RunReportRow[] }).rows ?? [];
+}
+
+/** Landing-page rows only: key = the breakdown dims joined by "|", plus the page. */
+function landingOnly(rows: RunReportRow[], nDims: number, m: LandingMatcher): { key: string; page: string; values: number[] }[] {
+  const out: { key: string; page: string; values: number[] }[] = [];
+  for (const r of rows) {
+    const page = r.dimensionValues[nDims]?.value ?? "";
+    const host = r.dimensionValues[nDims + 1]?.value ?? "";
+    if (!m.isLanding(page, host)) continue;
+    out.push({
+      key: r.dimensionValues.slice(0, nDims).map((d) => d.value).join("|"),
+      page: normalizePath(page),
+      values: r.metricValues.map((v) => parseFloat(v.value ?? "0") || 0),
+    });
+  }
+  return out;
+}
 
 // Ticket 1: the team's own list - Organic Search + free tools (label only;
 // GA4 has no distinguishable "free tools" channel), Direct / Brand, Organic
@@ -509,6 +582,8 @@ export interface Ga4OrganicTraffic {
   priorSessions: number;
   trendPct: number | null;
   byChannel: Ga4ChannelRow[];
+  /** AN-1: sessions that started on a landing page, left out of the counted channels. */
+  landing?: Ga4LandingExclusion;
 }
 
 // Ticket 3: compareRange comes from resolveTrafficCompareRange - the caller
@@ -551,26 +626,51 @@ export async function getGa4OrganicMonthly(
     return ((await res.json()) as { rows?: RunReportRow[] }).rows ?? [];
   };
 
+  // AN-1: landing-page sessions per counted channel (current + prior window).
+  const lpByChannel = async (startDate: string, endDate: string, m: LandingMatcher) => {
+    const lp = landingOnly(await rootLandingRows(token, propertyId, startDate, endDate, ["sessionDefaultChannelGroup"]), 1, m)
+      .filter((r) => ORGANIC_EARNED_CHANNELS.has(r.key));
+    const byCh = new Map<string, number>();
+    const byPage = new Map<string, number>();
+    for (const r of lp) {
+      byCh.set(r.key, (byCh.get(r.key) ?? 0) + r.values[0]);
+      byPage.set(r.page, (byPage.get(r.page) ?? 0) + r.values[0]);
+    }
+    return { byCh, byPage };
+  };
+
   try {
-    const [rows, priorRows] = await Promise.all([
+    const matcher = await getLandingMatcher();
+    const [rows, priorRows, lpNow, lpPrior] = await Promise.all([
       byChannel(compareRange.current.start, compareRange.current.end),
       byChannel(compareRange.previous.start, compareRange.previous.end).catch(() => [] as RunReportRow[]),
+      lpByChannel(compareRange.current.start, compareRange.current.end, matcher).catch((e: unknown) => e instanceof Error ? e : new Error("failed")),
+      lpByChannel(compareRange.previous.start, compareRange.previous.end, matcher).catch(() => null),
     ]);
+    const lpOk = !(lpNow instanceof Error);
+    const lpCur = lpOk ? lpNow.byCh : new Map<string, number>();
+    // The prior window is only adjusted when the current one is, so the trend compares like with like.
+    const lpPrev = lpOk && lpPrior ? lpPrior.byCh : new Map<string, number>();
 
     const priorByChannel = new Map<string, number>();
     let priorSessions = 0;
     for (const r of priorRows) {
       const channel = r.dimensionValues[0]?.value ?? "(unknown)";
-      const sessions = parseInt(r.metricValues[0]?.value ?? "0", 10) || 0;
+      const raw = parseInt(r.metricValues[0]?.value ?? "0", 10) || 0;
+      const sessions = Math.max(0, raw - (lpPrev.get(channel) ?? 0));
       priorByChannel.set(channel, (priorByChannel.get(channel) ?? 0) + sessions);
       if (ORGANIC_EARNED_CHANNELS.has(channel)) priorSessions += sessions;
     }
 
     let monthlySessions = 0;
+    let leftOut = 0;
     const out: Ga4ChannelRow[] = [];
     for (const r of rows) {
       const channel = r.dimensionValues[0]?.value ?? "(unknown)";
-      const sessions = parseInt(r.metricValues[0]?.value ?? "0", 10) || 0;
+      const raw = parseInt(r.metricValues[0]?.value ?? "0", 10) || 0;
+      const cut = Math.min(raw, lpCur.get(channel) ?? 0);
+      leftOut += cut;
+      const sessions = raw - cut;
       const included = ORGANIC_EARNED_CHANNELS.has(channel);
       if (included) monthlySessions += sessions;
       const prior = priorByChannel.get(channel) ?? 0;
@@ -581,12 +681,21 @@ export async function getGa4OrganicMonthly(
       ? (monthlySessions > 0 ? 100 : null)
       : Math.round(((monthlySessions - priorSessions) / priorSessions) * 100);
 
+    const landing: Ga4LandingExclusion = lpOk
+      ? {
+        applied: true, sessions: leftOut,
+        pages: [...lpNow.byPage.entries()].map(([page, n]) => ({ page, sessions: n })).sort((a, b) => b.sessions - a.sessions),
+        reason: matcher.sitemapOk ? undefined : "Sitemap unreadable - only numbered landing pages (-1, -2 ...) were left out.",
+      }
+      : { applied: false, sessions: 0, pages: [], reason: lpNow.message };
+
     return {
       connected: true,
       monthlySessions,
       priorSessions,
       trendPct,
       byChannel: out.sort((a, b) => b.sessions - a.sessions),
+      landing,
     };
   } catch (e) {
     return { ...empty, reason: e instanceof Error ? e.message : "GA4 request failed" };
@@ -628,6 +737,18 @@ export async function getGa4MonthlySessions(
     );
     if (!res.ok) throw new Error(`GA4 monthly sessions failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
     const rows = ((await res.json()) as { rows?: RunReportRow[] }).rows ?? [];
+    // AN-1: landing-page sessions per month in the counted channels, subtracted below.
+    // If that check fails nothing is subtracted (never drops real traffic).
+    const lpMonth = new Map<string, number>();
+    try {
+      const m = await getLandingMatcher();
+      for (const r of landingOnly(await rootLandingRows(token, propertyId, startDate, endDate, ["yearMonth", "sessionDefaultChannelGroup"]), 2, m)) {
+        const [ym, channel] = r.key.split("|");
+        if (!/^\d{6}$/.test(ym) || !ORGANIC_EARNED_CHANNELS.has(channel)) continue;
+        const key = `${ym.slice(0, 4)}-${ym.slice(4)}`;
+        lpMonth.set(key, (lpMonth.get(key) ?? 0) + r.values[0]);
+      }
+    } catch { lpMonth.clear(); }
     const byMonth = new Map<string, number>();
     for (const r of rows) {
       const ym = r.dimensionValues[0]?.value ?? "";
@@ -638,7 +759,8 @@ export async function getGa4MonthlySessions(
     }
     return {
       connected: true,
-      months: [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, sessions]) => ({ month, sessions })),
+      months: [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, sessions]) => ({ month, sessions: Math.max(0, sessions - (lpMonth.get(month) ?? 0)) })),
     };
   } catch (e) {
     return { ...empty, reason: e instanceof Error ? e.message : "GA4 request failed" };
@@ -852,7 +974,14 @@ export interface Ga4NonPaidBookingRow {
   landingPage: string;
   device: string;
   location: string;
+  /** GA4 sessions in this row (identical tuples are aggregated). */
+  sessions?: number;
 }
+
+// AN-2: pages that are part of booking a demo, not "real" pages a visitor
+// browsed - visiting only these after a landing page still counts as booked
+// from the landing page.
+const BOOKING_FLOW_PAGES = new Set(["/demo/", "/next-steps/", "/thank-you/", "/thankyou/", "/contact-us/"]);
 
 // Every NON-PAID next-steps booking as a (channel, minute) row — the raw input
 // for matching bookings to HubSpot deals (organic deals). One report across all
@@ -881,6 +1010,8 @@ export async function getGa4NonPaidDemoRows(
             { name: "landingPagePlusQueryString" },
             { name: "deviceCategory" },
             { name: "city" },
+            { name: "sessionSourceMedium" },
+            { name: "hostName" },
           ],
           metrics: [{ name: "sessions" }],
           dimensionFilter: bookingFilter(),
@@ -892,7 +1023,9 @@ export async function getGa4NonPaidDemoRows(
     );
     if (!res.ok) return { ok: false, reason: `GA4 non-paid rows failed (${res.status}): ${(await res.text()).slice(0, 160)}`, rows: [] };
     const data = (await res.json()) as { rows?: RunReportRow[] };
-    const rows: Ga4NonPaidBookingRow[] = [];
+    const matcher = await getLandingMatcher();
+    type Raw = Ga4NonPaidBookingRow & { day: string; sourceMedium: string; lpPath: string | null };
+    const all: Raw[] = [];
     for (const r of data.rows ?? []) {
       const channel = r.dimensionValues[0]?.value ?? "(unknown)";
       if (PAID_CHANNELS.has(channel)) continue;
@@ -900,14 +1033,54 @@ export async function getGa4NonPaidDemoRows(
       const time = raw.length === 12
         ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)} ${raw.slice(8, 10)}:${raw.slice(10, 12)}`
         : raw;
-      rows.push({
-        channel,
-        time,
-        landingPage: r.dimensionValues[2]?.value ?? "(not set)",
+      const landingPage = r.dimensionValues[2]?.value ?? "(not set)";
+      const host = r.dimensionValues[6]?.value ?? "";
+      all.push({
+        channel, time, landingPage,
         device: r.dimensionValues[3]?.value ?? "",
         location: r.dimensionValues[4]?.value ?? "",
+        sessions: parseInt(r.metricValues[0]?.value ?? "0", 10) || 1,
+        day: raw.slice(0, 8),
+        sourceMedium: r.dimensionValues[5]?.value ?? "",
+        lpPath: matcher.isLanding(landingPage, host) ? landingPage.split(/[?#]/)[0] : null,
       });
     }
+
+    // AN-2: a booking whose visit started on a landing page is dropped, unless
+    // the visitor also viewed a real page (a blog, guide, feature...) before
+    // booking. GA4's API has no visit id, so the visit is matched on day +
+    // source/medium + device + city + landing page. If that check fails, the
+    // landing-page bookings are dropped (they started on a paid page).
+    const lpRows = all.filter((r) => r.lpPath);
+    const browsed = new Set<string>();
+    if (lpRows.length) {
+      try {
+        const lpPaths = [...new Set(lpRows.map((r) => r.lpPath!))];
+        const bres = await fetch(`https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify({
+            dateRanges: [{ startDate: range.start, endDate: range.end }],
+            dimensions: ["date", "sessionSourceMedium", "deviceCategory", "city", "landingPage", "pagePath"].map((name) => ({ name })),
+            metrics: [{ name: "screenPageViews" }],
+            dimensionFilter: { filter: { fieldName: "landingPage", inListFilter: { values: lpPaths } } },
+            limit: 25000,
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (bres.ok) {
+          for (const r of ((await bres.json()) as { rows?: RunReportRow[] }).rows ?? []) {
+            const page = r.dimensionValues[5]?.value ?? "";
+            const np = normalizePath(page);
+            if (!np || BOOKING_FLOW_PAGES.has(np) || matcher.isLanding(page)) continue;
+            browsed.add(r.dimensionValues.slice(0, 5).map((d) => d.value).join("|"));
+          }
+        }
+      } catch { /* no evidence of browsing: landing-page bookings are dropped */ }
+    }
+    const rows: Ga4NonPaidBookingRow[] = all
+      .filter((r) => !r.lpPath || browsed.has([r.day, r.sourceMedium, r.device, r.location, r.lpPath].join("|")))
+      .map(({ channel, time, landingPage, device, location, sessions }) => ({ channel, time, landingPage, device, location, sessions }));
     return { ok: true, rows };
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : "GA4 request failed", rows: [] };
@@ -997,8 +1170,11 @@ export async function getGa4DemoCta(
     const byLocation = [...byLocationMap.entries()].map(([location, clicks]) => ({ location, clicks })).sort((a, b) => b.clicks - a.clicks);
 
     // Non-paid bookings over the SAME window as the clicks, so click->booking is like-for-like.
+    // AN-2: from the same rows as the bookings panel, so landing-page bookings are left out.
     let bookingsSince = 0;
-    try {
+    const since = await getGa4NonPaidDemoRows(propertyId, { start: startDate, end: range.end });
+    if (since.ok) bookingsSince = since.rows.reduce((n, r) => n + (r.sessions ?? 1), 0);
+    else try {
       const bres = await fetch(
         `https://analyticsdata.googleapis.com/v1beta/properties/${propertyId}:runReport`,
         {
