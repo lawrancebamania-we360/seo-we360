@@ -200,29 +200,41 @@ function TrafficSourcesCard({ organic, ai, range }: { organic: Ga4OrganicTraffic
 }
 
 // AN-1: sessions that started on a paid-ad landing page are not in the total -
-// say how many and on which pages, so the exclusion can be checked.
+// say how many and on which pages, plus the other root pages missing from the
+// sitemap (still counted) so the team can confirm which of those are ads too.
 function LandingNote({ organic }: { organic: Ga4OrganicTraffic }) {
   const lp = organic.landing;
   if (!lp) return null;
   if (!lp.applied) {
     return <p className="text-[12px] text-warning-700 dark:text-warning-400">Landing-page sessions could not be checked, so they are still in this total ({lp.reason ?? "GA4 error"}).</p>;
   }
-  if (lp.sessions === 0) return <p className="text-[12px] text-slate-400">No sessions started on a landing page in this period.</p>;
+  const unlisted = lp.unlisted ?? [];
   return (
-    <details className="text-[12px] text-slate-400">
-      <summary className="cursor-pointer">
-        Not counted: {lp.sessions.toLocaleString()} sessions that started on {lp.pages.length} landing page{lp.pages.length === 1 ? "" : "s"} (ad pages, not in the sitemap)
-      </summary>
-      <ul className="mt-1.5 space-y-0.5 pl-3">
-        {lp.pages.slice(0, 30).map((pg) => (
+    <div className="space-y-1 text-[12px] text-slate-400">
+      {lp.sessions === 0 ? (
+        <p>No sessions started on an ad landing page in this period.</p>
+      ) : (
+        <PageList summary={`Not counted: ${lp.sessions.toLocaleString()} sessions that started on ${lp.pages.length} ad landing page${lp.pages.length === 1 ? "" : "s"} (employee-monitoring-software-1, -2 …)`} pages={lp.pages} />
+      )}
+      {unlisted.length > 0 && (
+        <PageList summary={`Still counted, for review: ${unlisted.reduce((n, p) => n + p.sessions, 0).toLocaleString()} sessions on ${unlisted.length} other pages not in the sitemap`} pages={unlisted} />
+      )}
+    </div>
+  );
+}
+
+function PageList({ summary, pages }: { summary: string; pages: { page: string; sessions: number }[] }) {
+  return (
+    <details>
+      <summary className="cursor-pointer">{summary}</summary>
+      <ul className="mt-1.5 max-h-64 space-y-0.5 overflow-y-auto pl-3 pr-1">
+        {pages.map((pg) => (
           <li key={pg.page} className="flex justify-between gap-3 font-mono">
             <span className="truncate">{pg.page}</span>
             <span className="tabular-nums">{pg.sessions.toLocaleString()}</span>
           </li>
         ))}
-        {lp.pages.length > 30 && <li>and {lp.pages.length - 30} more</li>}
       </ul>
-      {lp.reason && <p className="mt-1 text-warning-700 dark:text-warning-400">{lp.reason}</p>}
     </details>
   );
 }

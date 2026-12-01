@@ -510,6 +510,8 @@ export interface Ga4LandingExclusion {
   sessions: number;
   /** The landing pages they started on, most sessions first. */
   pages: { page: string; sessions: number }[];
+  /** Root-level pages not in the sitemap that are NOT confirmed landing pages - still counted, listed for review. */
+  unlisted?: { page: string; sessions: number }[];
   reason?: string;
 }
 
@@ -628,15 +630,22 @@ export async function getGa4OrganicMonthly(
 
   // AN-1: landing-page sessions per counted channel (current + prior window).
   const lpByChannel = async (startDate: string, endDate: string, m: LandingMatcher) => {
-    const lp = landingOnly(await rootLandingRows(token, propertyId, startDate, endDate, ["sessionDefaultChannelGroup"]), 1, m)
-      .filter((r) => ORGANIC_EARNED_CHANNELS.has(r.key));
+    const rootRows = await rootLandingRows(token, propertyId, startDate, endDate, ["sessionDefaultChannelGroup"]);
+    const lp = landingOnly(rootRows, 1, m).filter((r) => ORGANIC_EARNED_CHANNELS.has(r.key));
+    const unlisted = new Map<string, number>();
+    for (const r of rootRows) {
+      const page = r.dimensionValues[1]?.value ?? "";
+      if (!ORGANIC_EARNED_CHANNELS.has(r.dimensionValues[0]?.value ?? "") || !m.isUnlisted(page, r.dimensionValues[2]?.value)) continue;
+      const k = normalizePath(page);
+      unlisted.set(k, (unlisted.get(k) ?? 0) + (parseInt(r.metricValues[0]?.value ?? "0", 10) || 0));
+    }
     const byCh = new Map<string, number>();
     const byPage = new Map<string, number>();
     for (const r of lp) {
       byCh.set(r.key, (byCh.get(r.key) ?? 0) + r.values[0]);
       byPage.set(r.page, (byPage.get(r.page) ?? 0) + r.values[0]);
     }
-    return { byCh, byPage };
+    return { byCh, byPage, unlisted };
   };
 
   try {
@@ -685,7 +694,7 @@ export async function getGa4OrganicMonthly(
       ? {
         applied: true, sessions: leftOut,
         pages: [...lpNow.byPage.entries()].map(([page, n]) => ({ page, sessions: n })).sort((a, b) => b.sessions - a.sessions),
-        reason: matcher.sitemapOk ? undefined : "Sitemap unreadable - only numbered landing pages (-1, -2 ...) were left out.",
+        unlisted: [...lpNow.unlisted.entries()].map(([page, n]) => ({ page, sessions: n })).sort((a, b) => b.sessions - a.sessions),
       }
       : { applied: false, sessions: 0, pages: [], reason: lpNow.message };
 
