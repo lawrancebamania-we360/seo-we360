@@ -6,6 +6,7 @@
 // not; Delete removes a miskeyed row.
 
 import { useState } from "react";
+import { isLinkOptionalTask } from "@/lib/team-targets/link-optional";
 import { RankingPosts } from "@/components/sections/team-targets/ranking-posts";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -82,6 +83,11 @@ export function TargetDrawer({
                 id: target.id, task: target.task, ownerId: target.ownerId, ownerName: target.ownerName, logMode: target.logMode,
                 coOwners: [[target.coOwnerId, target.coOwnerName], [target.coOwner2Id, target.coOwner2Name]]
                   .filter((c): c is [string, string] => !!c[0]).map(([id, name]) => ({ id, name: name ?? "Someone" })),
+                linkOptional: isLinkOptionalTask({
+                  ownerName: target.ownerName,
+                  loggerName: currentUserId === target.coOwnerId ? target.coOwnerName : currentUserId === target.coOwner2Id ? target.coOwner2Name : null,
+                  loggerIsCoOwner: currentUserId === target.coOwnerId || currentUserId === target.coOwner2Id,
+                }),
               }]}
               defaultTargetId={target.id}
               triggerLabel="Log a task"

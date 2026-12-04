@@ -12,6 +12,7 @@
 // writes live in lib/actions/team-targets.ts.
 
 import { createClient } from "@/lib/supabase/server";
+import { isLinkOptionalTask } from "@/lib/team-targets/link-optional";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isMissingTable } from "@/lib/team-targets/db";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
@@ -275,7 +276,7 @@ export async function getLoggableTargets(projectId: string, userId: string, isAd
     effective_from?: string | null; effective_to?: string | null;
   }[]).filter((r) => (!r.effective_from || r.effective_from <= today) && (!r.effective_to || r.effective_to >= today));
   const mine = isAdmin ? rows : rows.filter((r) => r.owner_id === userId || r.co_owner_id === userId || r.co_owner_2_id === userId);
-  const ids = [...new Set(mine.flatMap((r) => [r.owner_id, r.co_owner_id, r.co_owner_2_id]).filter((x): x is string => !!x))];
+  const ids = [...new Set([userId, ...mine.flatMap((r) => [r.owner_id, r.co_owner_id, r.co_owner_2_id])].filter((x): x is string => !!x))];
   const names = new Map<string, string>();
   if (ids.length) {
     const { data: profs } = await supabase.from("profiles").select("id, name").in("id", ids);
@@ -285,6 +286,11 @@ export async function getLoggableTargets(projectId: string, userId: string, isAd
   return mine.map((r) => ({
     id: r.id, task: r.task, ownerId: r.owner_id, ownerName: r.owner_id ? names.get(r.owner_id) ?? null : null, logMode: r.log_mode,
     coOwners: [r.co_owner_id, r.co_owner_2_id].filter((x): x is string => !!x && x !== r.owner_id).map((id) => ({ id, name: names.get(id) ?? "Someone" })),
+    linkOptional: isLinkOptionalTask({
+      ownerName: r.owner_id ? names.get(r.owner_id) : null,
+      loggerName: names.get(userId),
+      loggerIsCoOwner: r.co_owner_id === userId || r.co_owner_2_id === userId,
+    }),
   }));
 }
 

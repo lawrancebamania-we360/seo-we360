@@ -12,6 +12,7 @@
 // That last rule is what makes "verified" mean a second pair of eyes.
 
 import { revalidatePath } from "next/cache";
+import { isLinkOptionalTask } from "@/lib/team-targets/link-optional";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -574,11 +575,20 @@ export async function addTeamTargetLog(input: z.infer<typeof AddLogInput>): Prom
       if (!storedLink) return { ok: false, error: "That proof link doesn't look like a web address." };
       key = linkKey(link);
     }
-  } else {
-    if (!link) return { ok: false, error: "Paste the link to what you did." };
+  } else if (link) {
     storedLink = toExternalUrl(link) ?? null;
     if (!storedLink) return { ok: false, error: "That link doesn't look like a web address." };
     key = linkKey(link);
+  } else {
+    // TT-30: Lawrance's and Soumya's tasks can be logged without a link.
+    const ids = [t.owner_id, actor.userId].filter((x): x is string => !!x);
+    const { data: profs } = await supabase.from("profiles").select("id, name").in("id", ids);
+    const nameOf = (id: string | null) => ((profs ?? []) as { id: string; name: string }[]).find((p) => p.id === id)?.name ?? null;
+    const optional = isLinkOptionalTask({
+      ownerName: nameOf(t.owner_id), loggerName: nameOf(actor.userId),
+      loggerIsCoOwner: actor.userId === t.co_owner_id || actor.userId === t.co_owner_2_id,
+    });
+    if (!optional) return { ok: false, error: "Paste the link to what you did." };
   }
 
   const admin = createAdminClient();

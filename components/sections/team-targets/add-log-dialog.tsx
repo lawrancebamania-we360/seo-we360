@@ -86,6 +86,8 @@ export function AddLogDialog({
   }, [targets, personId]);
   const selectedTargets = targets.filter((t) => picked.includes(t.id));
   const hasLink = selectedTargets.some((t) => t.logMode !== "count");
+  // TT-30: the link is only required when a ticked link task needs one.
+  const needsLink = selectedTargets.some((t) => t.logMode !== "count" && !t.linkOptional);
   const hasCount = selectedTargets.some((t) => t.logMode === "count");
   const personItems = people.map((p) => ({ value: p.id, label: p.name }));
   const toggle = (id: string, on: boolean) => setPicked((p) => (on ? [...new Set([...p, id])] : p.filter((x) => x !== id)));
@@ -99,7 +101,7 @@ export function AddLogDialog({
 
   const formValid = picked.length > 0 && date
     && (!hasCount || (/^\d+$/.test(quantity.trim()) && Number(quantity) > 0))
-    && (!hasLink || link.trim().length > 0);
+    && (!needsLink || link.trim().length > 0);
 
   // One log per ticked task, same link / date / note. Tasks that fail stay
   // ticked with their reason; the rest are done.
@@ -212,7 +214,7 @@ export function AddLogDialog({
                     <Input type="number" inputMode="numeric" min={1} step={1} value={quantity} onChange={(e) => setQuantity(e.target.value)} placeholder="e.g. 120" className="h-9" />
                   </Field>
                 )}
-                <Field label={hasLink ? "Link" : "Proof link (optional)"}>
+                <Field label={needsLink ? "Link" : hasLink ? "Link (optional)" : "Proof link (optional)"}>
                   <Input value={link} onChange={(e) => setLink(e.target.value)} placeholder={hasLink ? "https://..." : "Sheet or folder link"} className="h-9" />
                 </Field>
                 <Field label="Note (optional)">

@@ -155,6 +155,8 @@ export interface LoggableTarget {
   /** TT-28: who it belongs to, so the log dialog can pick a person first. */
   ownerId?: string | null;
   coOwners?: { id: string; name: string }[];
+  /** TT-30: the log can be saved without a link (Lawrance's and Soumya's tasks). */
+  linkOptional?: boolean;
 }
 
 /** TT-27: one target version, as the Manage targets dialog edits it. */
