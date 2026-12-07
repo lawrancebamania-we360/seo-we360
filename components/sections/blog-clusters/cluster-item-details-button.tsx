@@ -33,7 +33,7 @@ function valuesFromItem(it: BlogClusterItemRow): PostFormValues {
   };
 }
 
-export function ClusterItemDetailsButton({ projectId, item }: { projectId: string; item: BlogClusterItemRow }) {
+export function ClusterItemDetailsButton({ projectId, item, label = "Add details" }: { projectId: string; item: BlogClusterItemRow; label?: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<PostFormValues>(() => valuesFromItem(item));
@@ -58,7 +58,7 @@ export function ClusterItemDetailsButton({ projectId, item }: { projectId: strin
   return (
     <>
       <Button type="button" variant="outline" size="sm" className="gap-1.5" onClick={openDialog}>
-        <PencilLine className="size-3.5" /> Add details
+        <PencilLine className="size-3.5" /> {label}
       </Button>
       <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
         <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[600px]">

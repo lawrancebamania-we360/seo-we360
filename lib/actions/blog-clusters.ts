@@ -705,3 +705,61 @@ export async function bulkPasteClusterDetails(input: z.infer<typeof BulkPasteInp
   revalidatePath("/dashboard/to-publish");
   return { ok: true, updated, unmatched, skipped };
 }
+
+// ---- BC-1: edit a cluster - rename it, remove a post ------------------------
+
+const RenameClusterInput = z.object({
+  project_id: z.string().uuid(),
+  cluster_id: z.string().uuid(),
+  cluster_name: z.string().trim().min(1, "Give the cluster a name.").max(160),
+});
+
+/** Rename a cluster (its heading). */
+export async function renameBlogCluster(input: z.infer<typeof RenameClusterInput>): Promise<{ ok: boolean; error?: string }> {
+  const parsed = RenameClusterInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "That name isn't valid." };
+  const { project_id, cluster_id, cluster_name } = parsed.data;
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { data, error } = await supabase
+    .from("topic_clusters").update({ cluster_name }).eq("id", cluster_id).eq("project_id", project_id).select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "That cluster wasn't found." };
+
+  revalidatePath("/dashboard/blog-clusters");
+  revalidatePath(`/dashboard/blog-clusters/${cluster_id}`);
+  revalidatePath("/dashboard/to-publish");
+  return { ok: true };
+}
+
+const DeleteItemInput = z.object({
+  project_id: z.string().uuid(),
+  item_id: z.string().uuid(),
+});
+
+/**
+ * Remove one post (blog / guide) from its cluster. A Sprint task already made
+ * from it is left alone, the same as deleting a whole cluster.
+ */
+export async function deleteClusterItem(input: z.infer<typeof DeleteItemInput>): Promise<{ ok: boolean; error?: string }> {
+  const parsed = DeleteItemInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "That post wasn't found." };
+  const { project_id, item_id } = parsed.data;
+
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated." };
+
+  const { data, error } = await supabase
+    .from("topic_cluster_items").delete().eq("id", item_id).eq("project_id", project_id).select("cluster_id");
+  if (error) return { ok: false, error: error.message };
+  if (!data?.length) return { ok: false, error: "That post wasn't found." };
+
+  for (const c of new Set((data as { cluster_id: string }[]).map((r) => r.cluster_id))) revalidatePath(`/dashboard/blog-clusters/${c}`);
+  revalidatePath("/dashboard/blog-clusters");
+  revalidatePath("/dashboard/to-publish");
+  return { ok: true };
+}

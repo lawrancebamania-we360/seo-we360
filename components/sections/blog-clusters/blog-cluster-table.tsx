@@ -176,6 +176,8 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
     return n;
   });
   const selectedIds = [...selected];
+  // BC-2: a post keeps its cluster number when the list is filtered or searched.
+  const serial = useMemo(() => new Map(items.map((it, i) => [it.id, i + 1])), [items]);
 
   if (!items.length) {
     return <p className="text-sm text-muted-foreground">No rows in this cluster yet.</p>;
@@ -215,11 +217,12 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-xl border border-border">
+      <div className="relative overflow-x-auto rounded-xl border border-border">
         <table className="w-full min-w-[960px] text-sm">
           <thead>
             <tr className="border-b border-border bg-muted/40 text-left text-[11px] uppercase tracking-wider text-muted-foreground">
               <th className="w-8 px-3 py-2.5"><Checkbox checked={allShownSelected} onCheckedChange={toggleAll} aria-label="Select all shown" /></th>
+              <th className="w-10 px-2 py-2.5 text-right font-semibold">#</th>
               <th className="px-3 py-2.5 font-semibold">Title</th>
               <th className="px-3 py-2.5 font-semibold">Type</th>
               <th className="px-3 py-2.5 font-semibold">Status</th>
@@ -233,7 +236,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
           <tbody>
             {shown.length === 0 && (
               <tr>
-                <td colSpan={canManage ? 9 : 8} className="px-3 py-8 text-center text-sm text-muted-foreground">
+                <td colSpan={canManage ? 10 : 9} className="px-3 py-8 text-center text-sm text-muted-foreground">
                   No posts match {q.trim() ? `"${q}"` : "that filter"}.
                 </td>
               </tr>
@@ -247,6 +250,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
                 <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
                   <Checkbox checked={selected.has(it.id)} onCheckedChange={() => toggleOne(it.id)} aria-label={`Select ${it.title}`} />
                 </td>
+                <td className="px-2 py-2.5 text-right font-mono text-[11.5px] tabular-nums text-muted-foreground">{serial.get(it.id)}</td>
                 <td className="max-w-[320px] px-3 py-2.5 font-medium text-foreground">
                   <div className="flex items-center gap-1.5">
                     <div className="min-w-0 flex-1 truncate" title={it.title}>{it.title}</div>

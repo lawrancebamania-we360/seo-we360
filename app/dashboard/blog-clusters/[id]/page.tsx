@@ -12,6 +12,7 @@ import { BlogClusterTable } from "@/components/sections/blog-clusters/blog-clust
 import { DeleteClusterButton } from "@/components/sections/blog-clusters/delete-cluster-button";
 import { AddClusterPostButton } from "@/components/sections/blog-clusters/add-cluster-post-button";
 import { ClusterOwner } from "@/components/sections/blog-clusters/cluster-owner";
+import { EditClusterButton } from "@/components/sections/blog-clusters/edit-cluster-button";
 import { ExportButton } from "@/components/sections/blog-clusters/export-button";
 import { ClusterGscPanel } from "@/components/sections/blog-clusters/cluster-gsc-panel";
 import { ClusterKindBadge, ClusterKindSelect } from "@/components/sections/content-pipeline/item-controls";
@@ -53,6 +54,7 @@ export default async function BlogClusterDetailPage({ params }: { params: Promis
               ? <ClusterKindSelect projectId={ctx.activeProject.id} clusterId={cluster.id} kind={cluster.kind} />
               : <ClusterKindBadge kind={cluster.kind} />}
             <ExportButton href={`/api/blog-clusters/${cluster.id}/export`} />
+            {ctx.canManageTeam && <EditClusterButton projectId={ctx.activeProject.id} clusterId={cluster.id} clusterName={cluster.clusterName} items={cluster.items} />}
             {ctx.canManageTeam && <AddClusterPostButton projectId={ctx.activeProject.id} clusterId={cluster.id} />}
             {ctx.canManageTeam && <DeleteClusterButton projectId={ctx.activeProject.id} clusterId={cluster.id} clusterName={cluster.clusterName} />}
           </div>
@@ -83,8 +85,10 @@ export default async function BlogClusterDetailPage({ params }: { params: Promis
       <ClusterGscPanel
         projectId={ctx.activeProject.id}
         clusterId={cluster.id}
+        clusterName={cluster.clusterName}
+        siteDomain={ctx.activeProject.domain}
         data={gsc}
-        posts={cluster.items.map((i) => ({ id: i.id, title: i.title }))}
+        posts={cluster.items.map((i) => ({ id: i.id, title: i.title, liveUrl: i.liveUrl }))}
         canManage={ctx.canManageTeam}
       />
     </div>

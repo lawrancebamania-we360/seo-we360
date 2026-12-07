@@ -12,6 +12,7 @@
 // says, in plain words, what will happen.
 
 import { Fragment, useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
+import { buildClaudePrompt, promptRows } from "@/lib/blog-clusters/claude-prompt";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
@@ -42,7 +43,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 type UpdateInput = Parameters<typeof updateClusterGscQuery>[0];
 /** `usages` / `drafts` are being added to the action's input (GC-8/GC-10). */
 type Patch = Omit<UpdateInput, "project_id" | "id"> & { usages?: QueryUseOption[]; drafts?: QueryDrafts };
-type Post = { id: string; title: string };
+type Post = { id: string; title: string; liveUrl?: string | null };
 type Hub = ClusterGscData["hub"];
 type Filter = "all" | "review" | "accepted" | "needs_post" | "update_existing" | "ignored";
 type SortKey = "query" | "impressions" | "clicks" | "position" | "gain";
@@ -380,9 +381,11 @@ function PageFacts({ row }: { row: ClusterGscQuery }) {
 
 // --------------------------------------------------------------------- panel
 
-export function ClusterGscPanel({ projectId, clusterId, data, posts, canManage }: {
+export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDomain = "www.we360.ai", data, posts, canManage }: {
   projectId: string;
   clusterId: string;
+  clusterName?: string;
+  siteDomain?: string;
   data: ClusterGscData;
   posts: Post[];
   canManage: boolean;
@@ -487,6 +490,16 @@ export function ClusterGscPanel({ projectId, clusterId, data, posts, canManage }
     finally { setBusy(null); }
   };
 
+  const copyPrompt = async () => {
+    const rows = promptRows(shown);
+    if (!rows.length) return;
+    const text = buildClaudePrompt({ clusterName, rows, posts: posts.map((p) => ({ id: p.id, title: p.title, liveUrl: p.liveUrl ?? null })), hub: data.hub, siteDomain });
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`Copied a Claude prompt for ${plural(rows.length, "search", "searches")}. Paste it into Claude.`);
+    } catch { toast.error("Couldn't copy - try again."); }
+  };
+
   const applyAll = async () => {
     setBusy("apply");
     try {
@@ -536,6 +549,14 @@ export function ClusterGscPanel({ projectId, clusterId, data, posts, canManage }
             onClick={() => { window.location.href = `/api/blog-clusters/${clusterId}/gsc-queries/export`; }}>
             <Download className="size-3.5" /> Download
           </Button>
+          <span className="inline-flex items-center gap-1">
+            <Button size="sm" variant="outline" className="gap-1.5" disabled={!promptRows(shown).length} onClick={copyPrompt}>
+              <Copy className="size-3.5" /> Copy for Claude{promptRows(shown).length ? ` (${promptRows(shown).length})` : ""}
+            </Button>
+            <InfoTip label="About Copy for Claude" side="bottom">
+              Copies one ready prompt for Claude with the searches in view (follows the filters; skipped and rejected rows are left out), grouped by page. Each page carries its live URL, and the prompt tells Claude to fetch and read the page before suggesting changes.
+            </InfoTip>
+          </span>
           {canManage && (
             <>
               <span className="inline-flex items-center gap-1">
@@ -639,7 +660,7 @@ export function ClusterGscPanel({ projectId, clusterId, data, posts, canManage }
             </span>
           </div>
         )}
-        <div ref={boxRef} className="max-h-[65vh] overflow-auto overscroll-x-contain rounded-xl border border-border">
+        <div ref={boxRef} className="relative max-h-[65vh] overflow-auto overscroll-x-contain rounded-xl border border-border">
           <table className="w-max min-w-full border-separate border-spacing-0 text-[12.5px]">
             <caption className="sr-only">Google searches for this cluster. Scroll sideways for more columns. Select a search to see details and drafts.</caption>
             <thead>
@@ -1738,7 +1759,7 @@ function NewPostSuggestions({ rows, projectId, canManage }: { rows: ClusterGscQu
           </button>
         )}
       </div>
-      <div className="max-h-[50vh] overflow-auto rounded-xl border border-border">
+      <div className="relative max-h-[50vh] overflow-auto rounded-xl border border-border">
         <table className="w-max min-w-full border-separate border-spacing-0 text-[12.5px]">
           <caption className="sr-only">New page suggestions</caption>
           <thead>
