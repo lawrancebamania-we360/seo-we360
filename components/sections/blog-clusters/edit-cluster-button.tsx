@@ -65,7 +65,7 @@ export function EditClusterButton({ projectId, clusterId, clusterName, items }: 
         <Pencil className="size-3.5" /> Edit cluster
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-h-[88vh] gap-4 overflow-y-auto sm:max-w-[760px]">
+        <DialogContent className="max-h-[88vh] gap-4 overflow-y-auto overflow-x-hidden sm:max-w-[760px] [&>*]:min-w-0">
           <DialogHeader>
             <DialogTitle>Edit cluster</DialogTitle>
             <DialogDescription>Rename the cluster, and add, edit or remove its blogs and guides. Changes save as you make them.</DialogDescription>
