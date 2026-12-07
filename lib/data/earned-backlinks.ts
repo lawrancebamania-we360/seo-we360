@@ -219,7 +219,7 @@ export async function getBacklinkCollaborators(projectId: string): Promise<{ row
     const k = siteKey(r.website);
     if (!k) continue;
     const c = by.get(k) ?? {
-      website: r.website.trim(), name: null, linkedinUrl: null, websiteCategory: null, linkTypes: [], email: null, country: null, links: 0, lastDate: null,
+      website: k, name: null, linkedinUrl: null, websiteCategory: null, linkTypes: [], email: null, country: null, links: 0, lastDate: null,
     };
     // Rows come newest first, so the first non-empty value wins.
     c.name ??= r.contact_name?.trim() || null;
