@@ -119,6 +119,7 @@ export function BacklinkWebsiteTable({ websites, projectId, canManage, site = "w
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-border bg-muted/40 text-left text-[11px] uppercase tracking-wider text-muted-foreground">
+            <th className="w-10 px-3 py-2.5 text-left font-semibold">#</th>
             {COLUMNS.map((col) => (
               <th key={col.key} className={`px-3 py-2.5 font-semibold ${col.align === "right" ? "text-right" : "text-left"}`}>
                 <button
@@ -139,8 +140,10 @@ export function BacklinkWebsiteTable({ websites, projectId, canManage, site = "w
           </tr>
         </thead>
         <tbody>
-          {shown.map((w) => (
+          {shown.map((w, i) => (
             <tr key={w.id} className="border-b border-border/60 last:border-0 transition-colors hover:bg-muted/30">
+              {/* BL-4: serial number in the order shown (each site's list counts from 1) */}
+              <td className="px-3 py-2.5 font-mono text-[12px] tabular-nums text-muted-foreground">{i + 1}</td>
               <td className="px-3 py-2.5">
                 <Link href={`/dashboard/backlinks/${w.id}${site === "airtask" ? "?site=airtask" : ""}`} className="font-medium text-foreground hover:underline">
                   {w.domain}

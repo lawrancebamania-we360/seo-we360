@@ -31,6 +31,7 @@ type ParsedRow = {
   link_type?: string; spam_score?: string; anchor_text?: string; anchor_target?: string; contact_email?: string;
   given_url?: string; given_anchor_text?: string; given_anchor_target?: string;
   given_domain_rating?: string; given_spam_score?: string; given_date?: string;
+  contact_name?: string; linkedin_url?: string; website_category?: string; country?: string;
 };
 type View = "form" | "paste" | "review";
 
@@ -160,6 +161,10 @@ export function AddEarnedBacklinkButton({ projectId, members, exchangeReady }: {
         given_domain_rating: row.given_domain_rating,
         given_spam_score: row.given_spam_score,
         given_date: row.given_date,
+        contact_name: row.contact_name,
+        linkedin_url: row.linkedin_url,
+        website_category: row.website_category,
+        country: row.country,
       })),
     });
     setCommitBusy(false);

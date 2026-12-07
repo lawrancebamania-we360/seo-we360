@@ -27,7 +27,7 @@ export default async function BacklinksPage({
 
   const [websites, removedWebsites, members] = await Promise.all([
     getBacklinkWebsites(ctx.activeProject.id, resolveBacklinkRange(range, start, end), site),
-    getRemovedBacklinkWebsites(ctx.activeProject.id),
+    getRemovedBacklinkWebsites(ctx.activeProject.id, site),
     getTeamMembers(),
   ]);
 

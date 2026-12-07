@@ -34,6 +34,15 @@ import { isMissingColumn } from "@/lib/ai-citation/run-state";
 // Returns true only when it really was removed and is now restored. Before the
 // removed_at column exists nothing can have been removed, so the update's error
 // is ignored.
+// BL-5: does backlink_websites have the per-site column yet (migration 20261207000001)?
+let platformSitesReady: boolean | null = null;
+async function hasPlatformSites(admin: ReturnType<typeof createAdminClient>): Promise<boolean> {
+  if (platformSitesReady) return true;
+  const { error } = await admin.from("backlink_websites").select("site").limit(1);
+  platformSitesReady = !error;
+  return platformSitesReady;
+}
+
 async function restoreIfRemoved(admin: ReturnType<typeof createAdminClient>, websiteId: string): Promise<boolean> {
   const { data, error } = await admin
     .from("backlink_websites").update({ removed_at: null }).eq("id", websiteId).not("removed_at", "is", null).select("id");
@@ -167,6 +176,8 @@ function normalizeDate(v: string): string | null {
 const PreviewInput = z.object({
   project_id: z.string().uuid(),
   pasted_text: z.string().min(1),
+  /** BL-5: match platform names against this site's list. */
+  site: z.enum(["we360", "airtask"]).optional(),
 });
 
 export interface PreviewBacklinksImportResult {
@@ -181,13 +192,15 @@ export interface PreviewBacklinksImportResult {
 // duplicate match that's cheap to redo at commit time, so there's no reason
 // to write anything before the team has assigned each row to someone.
 export async function previewBacklinksImport(input: z.infer<typeof PreviewInput>): Promise<PreviewBacklinksImportResult> {
-  const { project_id, pasted_text } = PreviewInput.parse(input);
+  const { project_id, pasted_text, site } = PreviewInput.parse(input);
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
 
-  const { data: knownWebsites } = await supabase
-    .from("backlink_websites").select("domain").eq("project_id", project_id);
+  const bySite = await hasPlatformSites(createAdminClient());
+  let knownQ = supabase.from("backlink_websites").select("domain").eq("project_id", project_id);
+  if (bySite) knownQ = knownQ.eq("site", site ?? "we360");
+  const { data: knownWebsites } = await knownQ;
   const knownDomains = new Set(((knownWebsites ?? []) as { domain: string }[]).map((w) => w.domain));
 
   const { rows, skipped } = parsePastedRows(pasted_text, knownDomains);
@@ -238,6 +251,8 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
   if (!user) return { ok: false, error: "Not authenticated." };
 
   const admin = createAdminClient();
+  const bySite = await hasPlatformSites(admin);
+  const listSite = site ?? "we360";
 
   const { data: latestRun } = await admin
     .from("url_metrics_runs")
@@ -263,14 +278,15 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
 
     let websiteId = websiteIdCache.get(domain);
     if (!websiteId) {
-      const { data: existing } = await admin
-        .from("backlink_websites").select("id").eq("project_id", project_id).eq("domain", domain).maybeSingle();
+      let findQ = admin.from("backlink_websites").select("id").eq("project_id", project_id).eq("domain", domain);
+      if (bySite) findQ = findQ.eq("site", listSite); // BL-5: this site's list only
+      const { data: existing } = await findQ.maybeSingle();
       if (existing) {
         websiteId = (existing as { id: string }).id;
         if (await restoreIfRemoved(admin, websiteId)) websitesRestored++;
       } else {
         const { data: created, error: createErr } = await admin
-          .from("backlink_websites").insert({ project_id, domain, created_by: user.id }).select("id").single();
+          .from("backlink_websites").insert({ project_id, domain, created_by: user.id, ...(bySite ? { site: listSite } : {}) }).select("id").single();
         if (createErr || !created) { itemsSkipped++; continue; }
         websiteId = (created as { id: string }).id;
         websitesCreated++;
@@ -326,6 +342,8 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
 const AddWebsiteInput = z.object({
   project_id: z.string().uuid(),
   name: z.string().min(1),
+  /** BL-5: which site's platform list it goes on. */
+  site: z.enum(["we360", "airtask"]).optional(),
 });
 
 export interface AddBacklinkWebsiteResult {
@@ -345,7 +363,7 @@ export interface AddBacklinkWebsiteResult {
 // platform at a time is the common case right before logging a submission to
 // it.
 export async function addBacklinkWebsite(input: z.infer<typeof AddWebsiteInput>): Promise<AddBacklinkWebsiteResult> {
-  const { project_id, name } = AddWebsiteInput.parse(input);
+  const { project_id, name, site } = AddWebsiteInput.parse(input);
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { ok: false, error: "Not authenticated." };
@@ -354,9 +372,12 @@ export async function addBacklinkWebsite(input: z.infer<typeof AddWebsiteInput>)
   if (!domain) return { ok: false, error: "Enter a platform name." };
 
   const admin = createAdminClient();
+  const bySite = await hasPlatformSites(admin);
+  const listSite = site ?? "we360";
 
-  const { data: existing } = await admin
-    .from("backlink_websites").select("id, domain").eq("project_id", project_id).eq("domain", domain).maybeSingle();
+  let findQ = admin.from("backlink_websites").select("id, domain").eq("project_id", project_id).eq("domain", domain);
+  if (bySite) findQ = findQ.eq("site", listSite);
+  const { data: existing } = await findQ.maybeSingle();
   if (existing) {
     const e = existing as { id: string; domain: string };
     const restored = await restoreIfRemoved(admin, e.id);
@@ -365,7 +386,7 @@ export async function addBacklinkWebsite(input: z.infer<typeof AddWebsiteInput>)
   }
 
   const { data: created, error: createErr } = await admin
-    .from("backlink_websites").insert({ project_id, domain, created_by: user.id }).select("id, domain").single();
+    .from("backlink_websites").insert({ project_id, domain, created_by: user.id, ...(bySite ? { site: listSite } : {}) }).select("id, domain").single();
   if (createErr || !created) return { ok: false, error: "Could not add that platform." };
   const c = created as { id: string; domain: string };
 
@@ -588,9 +609,12 @@ export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionI
 
   const admin = createAdminClient();
 
+  // BL-5: a platform belongs to one site's list, so the submission is for that site.
+  const bySite = await hasPlatformSites(admin);
   const { data: website } = await admin
-    .from("backlink_websites").select("id").eq("id", website_id).eq("project_id", project_id).maybeSingle();
+    .from("backlink_websites").select(bySite ? "id, site" : "id").eq("id", website_id).eq("project_id", project_id).maybeSingle();
   if (!website) return { ok: false, error: "That platform wasn't found on this project." };
+  const forSite = bySite ? ((website as unknown as { site: "we360" | "airtask" }).site ?? site ?? "we360") : (site ?? "we360");
 
   const { data: dup } = await admin
     .from("backlink_submissions")
@@ -632,9 +656,9 @@ export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionI
     assigned_to: assigned_to ?? null,
     created_by: user.id,
   };
-  let { error: insertErr } = await admin.from("backlink_submissions").insert({ ...row, website: site ?? "we360" });
+  let { error: insertErr } = await admin.from("backlink_submissions").insert({ ...row, website: forSite });
   // Before migration 20261201000001 there's no website column (everything is We360).
-  if (insertErr && isMissingColumn(insertErr.message) && (site ?? "we360") === "we360") ({ error: insertErr } = await admin.from("backlink_submissions").insert(row));
+  if (insertErr && isMissingColumn(insertErr.message) && forSite === "we360") ({ error: insertErr } = await admin.from("backlink_submissions").insert(row));
   if (insertErr) return { ok: false, error: "Could not save that submission." };
 
   revalidatePath("/dashboard/backlinks");

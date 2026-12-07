@@ -56,7 +56,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   const [blogPost, setBlogPost] = useState("");
   const [topic, setTopic] = useState("");
   const [assignedTo, setAssignedTo] = useState(UNASSIGNED);
-  const [site, setSite] = useState<"we360" | "airtask">(defaultSite);
+  const [site] = useState<"we360" | "airtask">(defaultSite); // follows the page toggle (BL-5)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -85,7 +85,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   const createPlatform = async () => {
     if (!newPlatformName.trim() || platformBusy) return;
     setPlatformBusy(true);
-    const r = await addBacklinkWebsite({ project_id: projectId, name: newPlatformName.trim() });
+    const r = await addBacklinkWebsite({ project_id: projectId, name: newPlatformName.trim(), site });
     setPlatformBusy(false);
     if (!r.ok || !r.id) { toast.error(r.error ?? "Could not add that platform."); return; }
     if (!localWebsites.some((w) => w.id === r.id)) {
@@ -124,7 +124,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
     if (!pastedText.trim() || pasteBusy) return;
     setPasteBusy(true);
     setPasteError(null);
-    const r = await previewBacklinksImport({ project_id: projectId, pasted_text: pastedText });
+    const r = await previewBacklinksImport({ project_id: projectId, pasted_text: pastedText, site });
     setPasteBusy(false);
     if (!r.ok || !r.rows) { setPasteError(r.error ?? "Could not read that paste."); return; }
     setRows(r.rows);
@@ -209,7 +209,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 <DialogDescription>For logging one submission at a time instead of pasting a batch.</DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
-                <SitePicker value={site} onChange={setSite} />
+                <SiteNote value={site} />
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="add-submission-website">Website</label>
                   {addingPlatform ? (
@@ -290,7 +290,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-3">
-                <SitePicker value={site} onChange={setSite} hint="Every row in this paste is saved for this site." />
+                <SiteNote value={site} hint="Every row in this paste is saved to this site's list." />
                 <textarea
                   value={pastedText}
                   onChange={(e) => setPastedText(e.target.value)}
@@ -385,22 +385,17 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   );
 }
 
-/** TT-15: which site the submission is for - shown as "For" (on this page "Website" is the platform). */
-function SitePicker({ value, onChange, hint }: { value: "we360" | "airtask"; onChange: (v: "we360" | "airtask") => void; hint?: string }) {
+/**
+ * TT-15 / BL-5: which site the submission is for. Each site has its own
+ * platform list, so this follows the page's We360 / Airtask toggle (switch it
+ * there) instead of being changed inside the dialog.
+ */
+function SiteNote({ value, hint }: { value: "we360" | "airtask"; hint?: string }) {
   return (
     <div>
       <span className="mb-1 block text-xs font-medium text-muted-foreground">For</span>
-      <div role="radiogroup" aria-label="Which site this submission is for" className="inline-flex rounded-lg border border-border p-0.5">
-        {([["we360", "We360"], ["airtask", "Airtask"]] as const).map(([v, label]) => (
-          <button key={v} type="button" role="radio" aria-checked={value === v} onClick={() => onChange(v)}
-            className={value === v
-              ? "rounded-md bg-[#5B45E0] px-3 py-1 text-xs font-semibold text-white"
-              : "rounded-md px-3 py-1 text-xs font-medium text-muted-foreground hover:text-foreground"}>
-            {label}
-          </button>
-        ))}
-      </div>
-      {hint && <p className="mt-1 text-[11px] text-muted-foreground">{hint}</p>}
+      <span className="inline-flex rounded-md bg-[#5B45E0] px-3 py-1 text-xs font-semibold text-white">{value === "airtask" ? "Airtask" : "We360"}</span>
+      <p className="mt-1 text-[11px] text-muted-foreground">{hint ?? "To log for the other site, switch We360 / Airtask at the top of the page."}</p>
     </div>
   );
 }

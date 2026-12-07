@@ -1,11 +1,12 @@
 import { getUserContext } from "@/lib/auth/get-user";
-import { getEarnedBacklinks } from "@/lib/data/earned-backlinks";
+import { getBacklinkCollaborators, getEarnedBacklinks } from "@/lib/data/earned-backlinks";
 import { resolveBacklinkRange } from "@/lib/data/backlinks";
 import { getTeamMembers } from "@/lib/data/tasks";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyProjectState } from "@/components/dashboard/empty-project";
 import { EarnedBacklinksTable } from "@/components/sections/earned-backlinks/earned-backlinks-table";
 import { AddEarnedBacklinkButton } from "@/components/sections/earned-backlinks/add-earned-backlink-button";
+import { CollaboratorsButton } from "@/components/sections/earned-backlinks/collaborators-button";
 
 export const metadata = { title: "Backlinks" };
 
@@ -22,13 +23,14 @@ export default async function LinkBuildingPage({
   const start = params.start ?? "";
   const end = params.end ?? "";
 
-  const [{ rows: backlinks, exchangeReady, traffic }, members] = await Promise.all([
+  const [{ rows: backlinks, exchangeReady, traffic }, members, collaborators] = await Promise.all([
     getEarnedBacklinks(
       ctx.activeProject.id,
       resolveBacklinkRange(range, start, end),
       ctx.activeProject.ga4_property_id ?? null,
     ),
     getTeamMembers(),
+    getBacklinkCollaborators(ctx.activeProject.id),
   ]);
 
   return (
@@ -36,7 +38,12 @@ export default async function LinkBuildingPage({
       <PageHeader
         title="Backlinks"
         description="Backlinks the team has actually landed via outreach and link-building - add one as you get it, or paste in a batch."
-        actions={ctx.canManageTeam ? <AddEarnedBacklinkButton projectId={ctx.activeProject.id} members={members} exchangeReady={exchangeReady} /> : null}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <CollaboratorsButton collaborators={collaborators.rows} ready={collaborators.ready} />
+            {ctx.canManageTeam && <AddEarnedBacklinkButton projectId={ctx.activeProject.id} members={members} exchangeReady={exchangeReady} />}
+          </div>
+        }
       />
 
       <EarnedBacklinksTable websites={backlinks} projectId={ctx.activeProject.id} members={members} canManage={ctx.canManageTeam} exchangeReady={exchangeReady} traffic={traffic} range={range} start={start} end={end} />

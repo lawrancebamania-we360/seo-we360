@@ -215,8 +215,11 @@ async function platformItems(db: SupabaseClient, projectId: string, period: Peri
     .eq("project_id", projectId).gte("created_at", tsFrom(period)).lte("created_at", tsTo(period));
   if (error || !data) return [];
   type Row = { id: string; domain: string; created_by: string | null; created_at: string; removed_at: string | null };
+  // BL-5: the same platform on both the We360 and Airtask lists counts once.
+  const seen = new Set<string>();
   return (data as Row[])
     .filter((w) => !w.removed_at && w.created_by)
+    .filter((w) => { const k = w.domain.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; })
     .map((w) => ({ id: w.id, person: w.created_by, date: istDate(w.created_at), link: w.domain, note: "New submission platform", status: "owner_verified" as const }));
 }
 

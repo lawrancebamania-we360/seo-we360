@@ -42,6 +42,11 @@ export interface EarnedBacklinkRow {
   givenDomainRating: number | null;
   givenSpamScore: number | null;
   givenDate: string | null;
+  // BL-3: the collaborator (null until migration 20261207000001 is applied).
+  contactName: string | null;
+  linkedinUrl: string | null;
+  websiteCategory: string | null;
+  country: string | null;
   // GA4 referral traffic matched on this row's anchor_target UTMs (BL-1).
   traffic: EarnedBacklinkTraffic | null;
 }
@@ -58,6 +63,7 @@ export interface EarnedBacklinksResult {
 
 const BASE_COLS = "id, website, acquired_date, domain_rating, backlink_url, assigned_to, is_free, amount_paid, currency, profiles!earned_backlinks_assigned_to_fkey ( name )";
 const EXCHANGE_COLS = "link_type, spam_score, anchor_text, anchor_target, contact_email, given_url, given_anchor_text, given_anchor_target, given_domain_rating, given_spam_score, given_date";
+const COLLAB_COLS = "contact_name, linkedin_url, website_category, country";
 
 type BaseRow = {
   id: string; website: string; acquired_date: string; domain_rating: number | null; backlink_url: string;
@@ -69,6 +75,7 @@ type FullRow = BaseRow & {
   anchor_target: string | null; contact_email: string | null;
   given_url: string | null; given_anchor_text: string | null; given_anchor_target: string | null;
   given_domain_rating: number | null; given_spam_score: number | string | null; given_date: string | null;
+  contact_name?: string | null; linkedin_url?: string | null; website_category?: string | null; country?: string | null;
 };
 
 const num = (v: number | string | null | undefined): number | null => (v == null ? null : Number(v));
@@ -123,7 +130,8 @@ export async function getEarnedBacklinks(
   // Try the full field set; fall back to the pre-migration columns on a
   // missing-column error so the page keeps working before the migration runs.
   let exchangeReady = true;
-  let res = await run(`${BASE_COLS}, ${EXCHANGE_COLS}`);
+  let res = await run(`${BASE_COLS}, ${EXCHANGE_COLS}, ${COLLAB_COLS}`);
+  if (res.error && isMissingColumn(res.error.message)) res = await run(`${BASE_COLS}, ${EXCHANGE_COLS}`);
   if (res.error && isMissingColumn(res.error.message)) {
     exchangeReady = false;
     res = await run(BASE_COLS);
@@ -160,10 +168,70 @@ export async function getEarnedBacklinks(
     givenDomainRating: r.given_domain_rating ?? null,
     givenSpamScore: num(r.given_spam_score),
     givenDate: r.given_date ?? null,
+    contactName: r.contact_name ?? null,
+    linkedinUrl: r.linkedin_url ?? null,
+    websiteCategory: r.website_category ?? null,
+    country: r.country ?? null,
     traffic: (() => {
       const key = parseUtmKey(r.anchor_target ?? null);
       return key ? trafficByKey.get(key) ?? null : null;
     })(),
   }));
   return { rows, exchangeReady, traffic: { connected: ga4.connected, reason: ga4.reason } };
+}
+
+// ---- BL-2: everyone we've built links with ----------------------------
+
+export interface BacklinkCollaborator {
+  website: string;
+  name: string | null;
+  linkedinUrl: string | null;
+  websiteCategory: string | null;
+  /** Every link type seen with this website, e.g. "Free, Link Exchange". */
+  linkTypes: string[];
+  email: string | null;
+  country: string | null;
+  /** How many backlinks with this website, and the latest date. */
+  links: number;
+  lastDate: string | null;
+}
+
+const siteKey = (w: string) => w.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+
+/**
+ * One row per website (all time). A person's details repeat across their
+ * websites. Each field takes the newest non-empty value entered for that site.
+ */
+export async function getBacklinkCollaborators(projectId: string): Promise<{ rows: BacklinkCollaborator[]; ready: boolean }> {
+  const supabase = await createClient();
+  const sel = (cols: string) => supabase.from("earned_backlinks").select(cols)
+    .eq("project_id", projectId).order("acquired_date", { ascending: false }).limit(5000);
+  let ready = true;
+  let res = await sel(`website, acquired_date, link_type, contact_email, ${COLLAB_COLS}`);
+  if (res.error && isMissingColumn(res.error.message)) { ready = false; res = await sel("website, acquired_date, link_type, contact_email"); }
+  if (res.error && isMissingColumn(res.error.message)) res = await sel("website, acquired_date");
+  type Row = {
+    website: string; acquired_date: string; link_type?: string | null; contact_email?: string | null;
+    contact_name?: string | null; linkedin_url?: string | null; website_category?: string | null; country?: string | null;
+  };
+  const by = new Map<string, BacklinkCollaborator>();
+  for (const r of (res.data ?? []) as unknown as Row[]) {
+    const k = siteKey(r.website);
+    if (!k) continue;
+    const c = by.get(k) ?? {
+      website: r.website.trim(), name: null, linkedinUrl: null, websiteCategory: null, linkTypes: [], email: null, country: null, links: 0, lastDate: null,
+    };
+    // Rows come newest first, so the first non-empty value wins.
+    c.name ??= r.contact_name?.trim() || null;
+    c.linkedinUrl ??= r.linkedin_url?.trim() || null;
+    c.websiteCategory ??= r.website_category?.trim() || null;
+    c.email ??= r.contact_email?.trim() || null;
+    c.country ??= r.country?.trim() || null;
+    const t = r.link_type?.trim();
+    if (t && !c.linkTypes.includes(t)) c.linkTypes.push(t);
+    c.links++;
+    c.lastDate ??= r.acquired_date;
+    by.set(k, c);
+  }
+  return { rows: [...by.values()].sort((a, b) => a.website.localeCompare(b.website)), ready };
 }

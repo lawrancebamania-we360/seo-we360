@@ -26,9 +26,16 @@ export interface IngestInput {
 }
 export interface IngestResult { submissionNew: boolean; creditNew: boolean }
 
+// BL-5: content distribution posts are We360's, so they use We360's platform list.
+async function hasPlatformSites(admin: SupabaseClient): Promise<boolean> {
+  const { error } = await admin.from("backlink_websites").select("site").limit(1);
+  return !error;
+}
+
 async function findOrCreateWebsite(admin: SupabaseClient, projectId: string, domain: string): Promise<string | null> {
-  const { data: existing } = await admin
-    .from("backlink_websites").select("id").eq("project_id", projectId).eq("domain", domain).limit(1).maybeSingle();
+  let q = admin.from("backlink_websites").select("id").eq("project_id", projectId).eq("domain", domain);
+  if (await hasPlatformSites(admin)) q = q.eq("site", "we360");
+  const { data: existing } = await q.limit(1).maybeSingle();
   if (existing) return (existing as { id: string }).id;
   const { data: created, error } = await admin
     .from("backlink_websites").insert({ project_id: projectId, domain, created_by: null }).select("id").single();
@@ -122,7 +129,9 @@ export async function ingestDetectedPostsBatch(
   // Websites: fetch the ones we need, create any missing (only a handful).
   const domains = [...new Set(posts.map((p) => p.websiteDomain))];
   const domainToId = new Map<string, string>();
-  const { data: ws } = await admin.from("backlink_websites").select("id, domain").eq("project_id", projectId).in("domain", domains);
+  let wq = admin.from("backlink_websites").select("id, domain").eq("project_id", projectId).in("domain", domains);
+  if (await hasPlatformSites(admin)) wq = wq.eq("site", "we360");
+  const { data: ws } = await wq;
   for (const w of (ws as { id: string; domain: string }[] | null) ?? []) domainToId.set(w.domain, w.id);
   for (const d of domains) {
     if (domainToId.has(d)) continue;

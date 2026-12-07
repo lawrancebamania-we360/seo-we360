@@ -31,7 +31,7 @@ export default async function BacklinkWebsiteDetailPage({
   const [website, members, allWebsites] = await Promise.all([
     getBacklinkWebsiteDetail(ctx.activeProject.id, id, resolveBacklinkRange(range, start, end), site),
     getTeamMembers(),
-    getBacklinkWebsites(ctx.activeProject.id, {}),
+    getBacklinkWebsites(ctx.activeProject.id, {}, site),
   ]);
   if (!website) notFound();
 

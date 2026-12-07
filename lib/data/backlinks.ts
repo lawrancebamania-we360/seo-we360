@@ -94,11 +94,15 @@ export async function getBacklinkWebsites(projectId: string, range: BacklinkRang
   // Removed websites (removed_at set) stay in the table with all their
   // submissions but are hidden here. Before the migration adds that column the
   // same read runs without the filter, so the list never goes blank.
-  const live = await supabase
-    .from("backlink_websites")
-    .select("id, domain")
-    .eq("project_id", projectId)
-    .is("removed_at", null);
+  // BL-5: each site has its own platform list (backlink_websites.site, migration
+  // 20261207000001); before that migration both sites share one list.
+  const liveQ = (bySite: boolean) => {
+    let q = supabase.from("backlink_websites").select("id, domain").eq("project_id", projectId).is("removed_at", null);
+    if (bySite && site) q = q.eq("site", site);
+    return q;
+  };
+  let live = await liveQ(true);
+  if (live.error && isMissingColumn(live.error.message) && /site/.test(live.error.message)) live = await liveQ(false);
   const { data: websitesData } = live.error && isMissingColumn(live.error.message)
     ? await supabase.from("backlink_websites").select("id, domain").eq("project_id", projectId)
     : live;
@@ -181,14 +185,17 @@ export interface RemovedBacklinkWebsite {
 
 // Websites taken off the list, newest removal first. Empty (not an error)
 // before the migration adds removed_at, since nothing can be removed then.
-export async function getRemovedBacklinkWebsites(projectId: string): Promise<RemovedBacklinkWebsite[]> {
+export async function getRemovedBacklinkWebsites(projectId: string, site?: SubmissionSite): Promise<RemovedBacklinkWebsite[]> {
   const supabase = await createClient();
-  const { data, error } = await supabase
-    .from("backlink_websites")
-    .select("id, domain, removed_at")
-    .eq("project_id", projectId)
-    .not("removed_at", "is", null)
-    .order("removed_at", { ascending: false });
+  const removedQ = (bySite: boolean) => {
+    let q = supabase.from("backlink_websites").select("id, domain, removed_at")
+      .eq("project_id", projectId).not("removed_at", "is", null).order("removed_at", { ascending: false });
+    if (bySite && site) q = q.eq("site", site); // BL-5
+    return q;
+  };
+  let res = await removedQ(true);
+  if (res.error && isMissingColumn(res.error.message) && /site/.test(res.error.message)) res = await removedQ(false);
+  const { data, error } = res;
   if (error || !data?.length) return [];
   const rows = data as { id: string; domain: string; removed_at: string }[];
 

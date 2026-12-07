@@ -16,7 +16,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
 import { updateEarnedBacklink } from "@/lib/actions/earned-backlinks";
-import { ExchangeFields, toExchangeInput, type ExchangeFieldValues } from "@/components/sections/earned-backlinks/exchange-fields";
+import { ExchangeFields, formLinkType, toExchangeInput, type ExchangeFieldValues } from "@/components/sections/earned-backlinks/exchange-fields";
 import type { EarnedBacklinkRow } from "@/lib/data/earned-backlinks";
 import type { Member } from "@/components/sections/assignee-picker";
 
@@ -44,7 +44,7 @@ export function EditEarnedBacklinkDialog({ open, onOpenChange, projectId, backli
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exchange, setExchange] = useState<ExchangeFieldValues>({
-    linkType: backlink.linkType ?? "",
+    linkType: formLinkType(backlink.linkType),
     spamScore: numStr(backlink.spamScore),
     anchorText: backlink.anchorText ?? "",
     anchorTarget: backlink.anchorTarget ?? "",
@@ -55,6 +55,10 @@ export function EditEarnedBacklinkDialog({ open, onOpenChange, projectId, backli
     givenDomainRating: numStr(backlink.givenDomainRating),
     givenSpamScore: numStr(backlink.givenSpamScore),
     givenDate: backlink.givenDate ?? "",
+    contactName: backlink.contactName ?? "",
+    linkedinUrl: backlink.linkedinUrl ?? "",
+    websiteCategory: backlink.websiteCategory ?? "",
+    country: backlink.country ?? "",
   });
 
   const memberItems = [{ value: UNASSIGNED, label: "Unassigned" }, ...members.map((m) => ({ value: m.id, label: m.name }))];

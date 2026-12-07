@@ -8,6 +8,7 @@
 // list, which doesn't exist for this feature). Website is just free text.
 
 import { revalidatePath } from "next/cache";
+import { canonicalOption, COUNTRIES, normalizeLinkType, WEBSITE_CATEGORIES } from "@/lib/backlinks/collaborator-options";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -96,11 +97,28 @@ interface ExchangeFields {
   given_domain_rating?: string;
   given_spam_score?: string;
   given_date?: string;
+  // BL-3 (migration 20261207000001): the collaborator behind the link.
+  contact_name?: string;
+  linkedin_url?: string;
+  website_category?: string;
+  country?: string;
+}
+
+// BL-3: collaborator fields - stripped first when the 20261207000001 migration isn't applied yet.
+const COLLAB_KEYS = ["contact_name", "linkedin_url", "website_category", "country"] as const;
+function withoutCollab(x: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...x };
+  for (const k of COLLAB_KEYS) delete out[k];
+  return out;
 }
 
 function buildExchangePayload(x: ExchangeFields): Record<string, unknown> {
   return {
-    link_type: strOrNull(x.link_type),
+    link_type: normalizeLinkType(x.link_type),
+    contact_name: strOrNull(x.contact_name),
+    linkedin_url: x.linkedin_url?.trim() ? (normalizeStoredUrl(x.linkedin_url.trim()) ?? x.linkedin_url.trim()) : null,
+    website_category: canonicalOption(x.website_category, WEBSITE_CATEGORIES),
+    country: canonicalOption(x.country, COUNTRIES),
     spam_score: parseSpam(x.spam_score),
     anchor_text: strOrNull(x.anchor_text),
     anchor_target: strOrNull(x.anchor_target),
@@ -119,6 +137,9 @@ type AdminClient = ReturnType<typeof createAdminClient>;
 async function insertWithExchange(admin: AdminClient, base: Record<string, unknown>, exchange: Record<string, unknown>): Promise<{ message?: string } | null> {
   let { error } = await admin.from("earned_backlinks").insert({ ...base, ...exchange });
   if (error && isMissingColumn(error.message)) {
+    ({ error } = await admin.from("earned_backlinks").insert({ ...base, ...withoutCollab(exchange) }));
+  }
+  if (error && isMissingColumn(error.message)) {
     ({ error } = await admin.from("earned_backlinks").insert(base));
   }
   return error;
@@ -136,6 +157,10 @@ const ExchangeShape = {
   given_domain_rating: z.string().optional(),
   given_spam_score: z.string().optional(),
   given_date: z.string().optional(),
+  contact_name: z.string().max(200).optional(),
+  linkedin_url: z.string().max(500).optional(),
+  website_category: z.string().max(100).optional(),
+  country: z.string().max(100).optional(),
 };
 
 const AddInput = z.object({
@@ -256,7 +281,11 @@ export async function updateEarnedBacklink(input: z.infer<typeof UpdateInput>): 
   const upd = (payload: Record<string, unknown>) =>
     admin.from("earned_backlinks").update(payload).eq("id", backlink_id).eq("project_id", project_id);
 
-  let { error } = await upd({ ...base, ...buildExchangePayload(parsed) });
+  const exchange = buildExchangePayload(parsed);
+  let { error } = await upd({ ...base, ...exchange });
+  if (error && isMissingColumn(error.message)) {
+    ({ error } = await upd({ ...base, ...withoutCollab(exchange) }));
+  }
   if (error && isMissingColumn(error.message)) {
     ({ error } = await upd(base));
   }
@@ -284,6 +313,17 @@ const UNIQUE_HEADER_MAP: Record<string, string> = {
   "email": "contact_email",
   "contact": "contact_email",
   "contact email": "contact_email",
+  "name": "contact_name",
+  "contact name": "contact_name",
+  "person": "contact_name",
+  "linkedin": "linkedin_url",
+  "linkedin profile": "linkedin_url",
+  "linkedin url": "linkedin_url",
+  "category": "website_category",
+  "website category": "website_category",
+  "niche": "website_category",
+  "country": "country",
+  "link accept type": "link_type",
   "amount": "amount_paid",
   "amount paid": "amount_paid",
   "currency": "currency",
@@ -331,6 +371,10 @@ interface ParsedRow {
   given_domain_rating: string;
   given_spam_score: string;
   given_date: string;
+  contact_name: string;
+  linkedin_url: string;
+  website_category: string;
+  country: string;
 }
 
 function parsePastedRows(pastedText: string): { rows: ParsedRow[]; skipped: number } {
@@ -378,6 +422,10 @@ function parsePastedRows(pastedText: string): { rows: ParsedRow[]; skipped: numb
       given_domain_rating: get("given_domain_rating"),
       given_spam_score: get("given_spam_score"),
       given_date: get("given_date"),
+      contact_name: get("contact_name"),
+      linkedin_url: get("linkedin_url"),
+      website_category: get("website_category"),
+      country: get("country"),
     });
   }
   return { rows, skipped };
@@ -423,6 +471,10 @@ const CommitRow = z.object({
   given_domain_rating: z.string().optional(),
   given_spam_score: z.string().optional(),
   given_date: z.string().optional(),
+  contact_name: z.string().max(200).optional(),
+  linkedin_url: z.string().max(500).optional(),
+  website_category: z.string().max(100).optional(),
+  country: z.string().max(100).optional(),
 });
 
 const CommitInput = z.object({
