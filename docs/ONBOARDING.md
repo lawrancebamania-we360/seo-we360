@@ -419,6 +419,495 @@ pages already rank for, then asks Claude where each search term should go and dr
 — you review and approve. Assigning a writer to a post creates a Sprint task. Everything stays
 scoped to the project you have selected.
 
+### Overview
+
+**What it's for.** The home screen — a single health read on the site across the five pillars
+(SEO, AEO, GEO, SXO, AIO), plus the headline numbers: open tasks, critical issues, tracked
+keywords, and recent wins. It's the "how are we doing right now?" page.
+
+![The Overview tab: headline counts and five pillar score cards](/docs-assets/overview.jpg)
+
+**What you can do here**
+
+- See the **average health score** and a **score per pillar**, each with its top issues.
+- Glance at **open tasks, critical issues, tracked keywords, and 30-day wins**.
+- Tap a pillar card for the detail behind its score.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Overview] --> Page[Overview page]
+  Page -->|reads| Scores[(Pillar scores + audit findings)]
+  Page -->|live| GSC[Google Search Console]
+  Page --> Cards[Health score + 5 pillar cards + headline counts]
+```
+
+The page combines your stored audit/pillar scores with live Search Console data into one health
+snapshot for the selected project.
+
+### Timeline
+
+**What it's for.** A calendar-style planning view of all work (web and blog tasks) by month —
+handy for seeing what's scheduled and spotting gaps. Filter by kind, assignee, and date range.
+
+![The Timeline tab: monthly planning view with filters](/docs-assets/timeline.jpg)
+
+**What you can do here**
+
+- See tasks laid out over time; **filter** by kind, assignee, or date range.
+- **Expand/collapse** to zoom in or out, and click a task to open its details.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Timeline] --> Page[Timeline page]
+  Page -->|reads| Tasks[(Tasks)]
+  Page --> View[Tasks arranged by date, filterable]
+```
+
+It reads the same tasks as the Web Tasks and Blog Sprint boards and simply arranges them on a
+timeline.
+
+### Web Tasks
+
+**What it's for.** A Kanban board for website/technical work — the fixes and improvements that
+aren't blog posts (speed, schema, redirects, etc.). Cards move across *Open → In progress →
+Done*.
+
+![The Web Tasks tab: a Kanban board with Open, In progress and Done columns](/docs-assets/tasks.jpg)
+
+**What you can do here**
+
+- **Drag cards** between columns as work progresses; click any card for details.
+- **Filter** by pillar, priority, assignee, or date; filters are shareable via the URL.
+- **Add a task** and assign it to someone.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Web Tasks] --> Page[Web Tasks board]
+  Page -->|reads and writes| Tasks[(Tasks)]
+  Page --> Cols[Open / In progress / Done columns]
+```
+
+A straightforward board over the tasks table, scoped to the project.
+
+### Keywords
+
+**What it's for.** The tracked-keyword list with each keyword's rank, cluster, and competition.
+Sources are an Apify pull (Mondays), a Google Keyword Planner upload, or manual entry.
+
+![The Keywords tab: a table of tracked keywords with rank and cluster](/docs-assets/keywords.jpg)
+
+**What you can do here**
+
+- See every tracked keyword with **rank, cluster, target, and trend**.
+- **Upload** keywords from GKP, or add them manually; **search** across them.
+- Hit **Write** to turn a keyword into a content task.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Keywords] --> Page[Keywords page]
+  Page -->|reads| KW[(Keywords + rankings)]
+  Weekly[Apify rank pull - Mondays] --> KW
+  Upload[GKP upload / manual] --> KW
+```
+
+The table reads your stored keywords and their latest ranks; a weekly Apify job and manual
+uploads keep it fresh.
+
+### Competitors
+
+**What it's for.** A head-to-head view of how you stack up against named competitors across the
+metrics that matter — visibility, share of voice, AI citations, domain rating, and site health
+— plus keyword gaps and their top pages.
+
+![The Competitors tab: a head-to-head scorecard against competitors](/docs-assets/competitors.jpg)
+
+**What you can do here**
+
+- Compare yourself to each competitor on a **scorecard** (green marks the category leader).
+- **Add a competitor** and pick the date range.
+- Dig into **keyword gaps** and a competitor's **top pages**.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Competitors] --> Page[Competitors page]
+  Page -->|reads| DB[(Competitors + gaps + top pages)]
+  Page -->|on demand| Ahrefs[Ahrefs / Apify]
+  Page --> Score[Scorecard + gaps + top pages]
+```
+
+It reads stored competitor data and can refresh top pages/keyword gaps on demand via Ahrefs
+(through Apify).
+
+### Blog Sprint
+
+**What it's for.** The blog production board — every planned, in-progress, and published post —
+with AI review status. It's where blog writing actually gets tracked, as a board, list,
+calendar, or timeline.
+
+![The Blog Sprint tab: a board of blog tasks across Idea, In progress, Done, Published](/docs-assets/sprint.jpg)
+
+**What you can do here**
+
+- Move posts across **Idea → In progress → Done → Published**; switch to list/calendar/timeline.
+- **Filter** by reviewer, assignee, or due window; **upload tasks** or **plan a topic cluster**.
+- See **AI review** status on each card.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Blog Sprint] --> Page[Blog Sprint board]
+  Page -->|reads and writes| Tasks[(Blog tasks)]
+  Plan[Plan topic cluster] --> Tasks
+  AI[AI review] --> Tasks
+```
+
+A board over the blog tasks, with an AI review step and a "plan topic cluster" shortcut that
+seeds new posts.
+
+### To Publish
+
+**What it's for.** The hand-off queue between "written" and "live": posts whose draft is ready,
+plus any calculators/tools built for them. An uploader records the live URL, which is checked
+against the sitemap so you can see what's actually published.
+
+![The To Publish tab: a list of ready posts with their draft artifact and publish action](/docs-assets/to-publish.jpg)
+
+**What you can do here**
+
+- See every post **ready to publish**, with its cluster, writer, and draft artifact.
+- Filter to **Blogs, Guides, or Calculators**; search the queue.
+- **Mark published** with the live URL — it shows *Live* once it's in the sitemap.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open To Publish] --> Page[To Publish queue]
+  Page -->|reads| Items[(Cluster posts + content tools)]
+  Page -->|checks| Sitemap[Sitemap snapshot]
+  Page --> Mark[Mark published with URL]
+```
+
+It reads the posts whose artifact is ready and compares recorded URLs against a daily sitemap
+snapshot to confirm they're live.
+
+### Reddit Citations
+
+**What it's for.** A monthly plan of AI-answer prompts where you want a We360 citation inside a
+Reddit thread. Contributors add the prompts and threads; a publisher posts the comment and marks
+each one live — and all of it feeds Team Targets.
+
+![The Reddit Citations tab: monthly cards showing citation and published counts](/docs-assets/reddit-citations.jpg)
+
+**What you can do here**
+
+- Create a **new month** and add prompts + the Reddit threads to cite in.
+- Track **citations planned vs published** per month and per contributor.
+- Mark each citation **published** once the comment is live.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Reddit Citations] --> Page[Reddit Citations page]
+  Page -->|reads and writes| DB[(Reddit citation months + items)]
+  Page --> TT[Credits Team Targets]
+```
+
+Monthly citation plans stored per project; completing one credits the contributor's Team Target.
+
+### Reports
+
+**What it's for.** Two views of the same live Google (GSC) + GA4 data: what the team *shipped*
+and whether it's earning traffic, plus a per-URL **audit worklist** (prune / merge / refresh /
+keep) you can turn into Sprint tasks with one click. *(The old "Blog audit" link lands here.)*
+
+![The Reports tab: published-work view and the per-URL audit worklist](/docs-assets/reports.jpg)
+
+**What you can do here**
+
+- Switch between **Published work** and the **Audit worklist**.
+- See per-URL recommendations — **delete, merge, or update** — backed by live GSC + GA4.
+- **Open a task** from any finding to push it into the Sprint.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Reports] --> Page[Reports page]
+  Page -->|live| Google[GSC + GA4]
+  Page -->|reads| Snap[(URL snapshots + audit findings)]
+  Page --> Task[Create a Sprint task from a finding]
+```
+
+It joins live Search Console and GA4 data with stored URL snapshots to recommend an action per
+page, and turns any finding into a task.
+
+### Backlink Submissions
+
+**What it's for.** A tracker of every website you've submitted content to, and how often — paste
+in submissions from your tracking sheet, then filter by date to see distribution activity for any
+period. (A daily job also pulls the team's own posts off blog platforms in here.)
+
+![The Backlink Submissions tab: a table of websites and submission counts](/docs-assets/backlink-submissions.jpg)
+
+**What you can do here**
+
+- See each **website, its submission count, topic, assignee, and last submission link**.
+- **Add a submission** or paste a batch; filter by date range.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Backlink Submissions] --> Page[Backlink Submissions page]
+  Page -->|reads and writes| DB[(Backlink submissions + websites)]
+  Cron[Daily content-distribution job] --> DB
+```
+
+A log of where content was distributed; a daily cron adds the team's own posts automatically.
+
+### Backlinks
+
+**What it's for.** The backlinks the team has actually *landed* through outreach and
+link-building — a full record of each link (who got it, cost, domain rating, the exchange), with
+per-link GA4 traffic.
+
+![The Backlinks tab: a table of earned backlinks with DR, cost and assignee](/docs-assets/backlinks.jpg)
+
+**What you can do here**
+
+- Add a backlink as you earn it, or **paste a batch**; expand a row for the full exchange record.
+- **Filter** by date, cost, or assignee; see **domain rating** and **traffic** per link.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Backlinks] --> Page[Backlinks page]
+  Page -->|reads and writes| DB[(Earned backlinks)]
+  Page -->|per-link traffic| GA4[Google Analytics]
+  Page --> TT[Counts toward Team Targets]
+```
+
+Each earned link is stored with its exchange details; GA4 attributes traffic per link and the
+count feeds Team Targets.
+
+### Influencer Collabs
+
+**What it's for.** Every influencer collaboration the team has run, with the post's engagement
+(LinkedIn reactions/comments/reposts, scraped for its first weeks) and attribution — visits,
+demos, and deals traced back to each post.
+
+![The Influencer Collabs tab: a table of collabs with engagement, visits, demos and deals](/docs-assets/influencer-collabs.jpg)
+
+**What you can do here**
+
+- Add a collab as you close it, or paste a batch; expand for detail.
+- See **engagement** per post plus attributed **visits, demos, and deals**; **Refresh now** to re-scrape.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Influencer Collabs] --> Page[Influencer Collabs page]
+  Page -->|reads and writes| DB[(Collabs + post metrics)]
+  Apify[Apify LinkedIn scraper] --> DB
+  Page -->|attribution| GA4HS[GA4 + HubSpot]
+```
+
+Collabs are stored per project; a scraper gathers engagement and GA4 + HubSpot attribute visits,
+demos, and deals to each post.
+
+### Team Targets
+
+**What it's for.** What each person owns and how much is done this period. People log their work
+(usually a link), an AI or a second admin verifies it, and a dashboard shows pace, burn-up, and
+who's behind. Work added on other tabs (Backlinks, Reddit, Influencer, Blog Clusters) counts
+automatically.
+
+![The Team Targets tab: completion stats, per-person progress and a burn-up chart](/docs-assets/team-targets.jpg)
+
+**What you can do here**
+
+- See **completion %, pace vs ideal, and who is behind** for the selected month.
+- **Log a task** against a target, or **manage targets** per person.
+- Watch **completion by person** and a **burn-up** of done vs ideal.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Team Targets] --> Page[Team Targets page]
+  Page -->|reads and writes| DB[(Targets + logs)]
+  Others[Backlinks, Reddit, Influencer, Clusters] --> DB
+  Page --> Charts[Completion, pace, burn-up]
+```
+
+Targets and logs are stored per person; several other tabs auto-credit the right target, and the
+page rolls it up into pace and completion.
+
+### Analytics
+
+**What it's for.** How people find the site and which pages are winning or slipping — traffic by
+source (GA4), demo bookings verified against the CRM (HubSpot), and content → demo funnels.
+
+![The Analytics tab: traffic sources donut and deals-captured section](/docs-assets/analytics.jpg)
+
+**What you can do here**
+
+- See **traffic by source** over a chosen range, including AI-assistant visits.
+- See **deals captured** from organic sources, each matched to its booking.
+- Explore **content → demo** performance.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Analytics] --> Page[Analytics page]
+  Page -->|live| GA4[Google Analytics]
+  Page -->|verify| HubSpot[HubSpot CRM]
+  Page --> Views[Traffic sources + deals + funnels]
+```
+
+It reads live GA4 traffic and checks bookings against HubSpot to show verified demos and funnels.
+
+### AI Visibility
+
+**What it's for.** Whether ChatGPT, Claude, Gemini, and Google AI Overviews recommend you for
+the questions your buyers actually ask — across personas and topics, and against the competitors
+who beat you. (This is the GEO pillar.)
+
+![The AI Visibility tab: an AI-visibility score with cited and mentioned percentages](/docs-assets/ai-visibility.jpg)
+
+**What you can do here**
+
+- See an **AI-visibility score** plus **cited %** (used as a source) and **mentioned %** (named).
+- **Run an AI-citation test** across engines; read the actual AI answers behind each number.
+- Manage **personas & prompts**, and follow **recommended next steps**.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open AI Visibility] --> Page[AI Visibility page]
+  Page -->|reads| DB[(Citation runs + sources + prompts)]
+  Run[Run AI-citation test] --> Engines[ChatGPT, Claude, Gemini, Google AI]
+  Engines --> DB
+```
+
+It stores the results of citation tests across the AI engines and scores how often you're named
+and cited.
+
+### Executive
+
+**What it's for.** The admin leadership view: target vs achieved on Traffic and Domain Rating
+against a deadline, money spent and its effect, backlinks earned, and what the team is working
+on — for the month.
+
+![The Executive tab: traffic and domain-rating goal trackers with spend and backlinks](/docs-assets/executive.jpg)
+
+**What you can do here**
+
+- Track **Traffic** and **Domain Rating** vs goal and deadline, with the pace needed.
+- See **money spent** and **backlinks earned** this period.
+- Read it as a leadership snapshot (admin-only).
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Executive] --> Page[Executive page]
+  Page -->|reads| DB[(Goal targets + hand-entered DR)]
+  Page -->|live| GA4[Google Analytics]
+  Page --> Trackers[Goal trackers + spend + backlinks]
+```
+
+It combines hand-entered goals/DR with live GA4 traffic and backlink counts into goal trackers.
+
+### Wins
+
+**What it's for.** A week-vs-week highlight reel: what changed, what shipped, and what moved the
+pillar scores — so progress is visible at a glance.
+
+![The Wins tab: this-week-vs-last-week stats and a 12-week comparison timeline](/docs-assets/wins.jpg)
+
+**What you can do here**
+
+- Compare **this week vs last** — new wins, tasks closed, AI-verified closures.
+- See a **12-week** throughput and pillar-score trend.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Wins] --> Page[Wins page]
+  Page -->|reads| DB[(Wins + closed tasks)]
+  Page --> View[Week-vs-week + 12-week trend]
+```
+
+It rolls up logged wins and closed tasks into a weekly comparison.
+
+### Team
+
+**What it's for.** Manage agency and client users. Members get granular per-section permissions
+per project, so you control exactly who can see and do what.
+
+![The Team tab: a list of users with their role and last-active time](/docs-assets/team.jpg)
+
+**What you can do here**
+
+- See every **user, their role, and when they were last active**.
+- **Invite** people and set **per-section permissions** per project.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Team] --> Page[Team page]
+  Page -->|reads and writes| DB[(Profiles + memberships + permissions)]
+  Page --> Perms[Roles and per-section access]
+```
+
+It manages user profiles, project memberships, and the per-section permissions that gate every
+other tab.
+
+### Projects
+
+**What it's for.** The project(s) this dashboard tracks and their connections. Each project
+carries its industry, country/timezone, and its Google (GA4 + Search Console) links; you can
+kick off a full audit from here.
+
+![The Projects tab: the we360.ai project card with GA4/GSC connection status](/docs-assets/projects.jpg)
+
+**What you can do here**
+
+- See each project's **industry, country/TZ, GA4 id, and GSC connection**.
+- **Run audit now** to kick off all the SEO checks immediately.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Projects] --> Page[Projects page]
+  Page -->|reads| DB[(Projects + integrations)]
+  Page -->|kick off| Audit[Runs the SEO audit pipeline]
+```
+
+It shows each project's configuration and connected integrations, and can trigger the audit
+pipeline that feeds most other tabs.
+
 ---
 
 *Found something out of date? This file is `docs/ONBOARDING.md`; edit it and re-run
