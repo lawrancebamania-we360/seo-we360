@@ -13,6 +13,8 @@ import { env } from "@/lib/env";
 
 const PUBLIC_PATHS = [
   "/", "/login", "/auth/callback",
+  // Public developer onboarding docs (read-only, no data). Served at /docs.
+  "/docs",
   // Dev-only bypass route. We let it through the middleware unconditionally;
   // the page itself calls notFound() outside NODE_ENV=development. Keeping
   // the env check at the middleware layer broke when process.env.NODE_ENV

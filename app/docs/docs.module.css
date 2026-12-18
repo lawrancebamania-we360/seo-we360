@@ -1,0 +1,245 @@
+/* ---- Layout: sticky side index + content ---- */
+.shell {
+  min-height: 100svh;
+  background: var(--background);
+  color: var(--foreground);
+  display: flex;
+  align-items: flex-start;
+  gap: 2.5rem;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding: 0 1.5rem;
+}
+
+.sidebar {
+  position: sticky;
+  top: 0;
+  align-self: flex-start;
+  width: 16rem;
+  flex-shrink: 0;
+  max-height: 100svh;
+  overflow-y: auto;
+  padding: 2.25rem 0 2rem;
+}
+.sidebarInner {
+  border-right: 1px solid var(--border);
+  padding-right: 1.25rem;
+  min-height: calc(100svh - 4.25rem);
+}
+.kicker {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+.brand {
+  color: var(--primary);
+}
+.sidebarTitle {
+  font-size: 1.05rem;
+  font-weight: 650;
+  margin: 0.25rem 0 1rem;
+  letter-spacing: -0.01em;
+}
+.toc {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-size: 0.86rem;
+}
+.tocItem,
+.tocSub {
+  color: var(--muted-foreground);
+  text-decoration: none;
+  padding: 0.3rem 0.6rem;
+  border-radius: 6px;
+  border-left: 2px solid transparent;
+  line-height: 1.35;
+  transition: color 0.12s, background 0.12s;
+}
+.tocSub {
+  padding-left: 1.4rem;
+  font-size: 0.82rem;
+}
+.tocItem:hover,
+.tocSub:hover {
+  color: var(--foreground);
+  background: var(--muted);
+}
+.toc :global(.toc-active) {
+  color: var(--accent-foreground);
+  background: var(--accent);
+  border-left-color: var(--primary);
+  font-weight: 550;
+}
+
+.main {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2.25rem 0 5rem;
+}
+.docs {
+  max-width: 48rem;
+  font-size: 0.975rem;
+  line-height: 1.7;
+}
+
+/* anchor offset so sticky headings aren't hidden under the top */
+.docs :global(h1),
+.docs :global(h2),
+.docs :global(h3) {
+  scroll-margin-top: 1.25rem;
+}
+
+/* ---- Rendered markdown ---- */
+.docs :global(h1) {
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin: 0 0 1.25rem;
+  line-height: 1.2;
+}
+.docs :global(h2) {
+  font-size: 1.4rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  margin: 2.5rem 0 0.85rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+.docs :global(h3) {
+  font-size: 1.12rem;
+  font-weight: 600;
+  margin: 1.6rem 0 0.6rem;
+}
+.docs :global(p) {
+  margin: 0 0 1rem;
+}
+.docs :global(a) {
+  color: var(--accent-foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.docs :global(strong) {
+  font-weight: 650;
+}
+.docs :global(ul),
+.docs :global(ol) {
+  margin: 0 0 1rem;
+  padding-left: 1.4rem;
+}
+.docs :global(li) {
+  margin: 0.3rem 0;
+}
+
+/* Inline + block code */
+.docs :global(code) {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.86em;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+.docs :global(pre) {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem 1.15rem;
+  overflow-x: auto;
+  margin: 0 0 1.25rem;
+}
+.docs :global(pre code) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+/* Tables */
+.docs :global(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0 0 1.5rem;
+  font-size: 0.9rem;
+  display: block;
+  overflow-x: auto;
+}
+.docs :global(th),
+.docs :global(td) {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.7rem;
+  text-align: left;
+  vertical-align: top;
+}
+.docs :global(th) {
+  background: var(--muted);
+  font-weight: 600;
+}
+
+/* Blockquotes — callouts */
+.docs :global(blockquote) {
+  margin: 0 0 1.25rem;
+  padding: 0.75rem 1rem;
+  border-left: 3px solid var(--primary);
+  background: var(--accent);
+  color: var(--accent-foreground);
+  border-radius: 0 8px 8px 0;
+}
+.docs :global(blockquote p) {
+  margin: 0;
+}
+.docs :global(hr) {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 2rem 0;
+}
+
+/* Rendered mermaid diagrams */
+.docs :global(.mermaid-rendered) {
+  margin: 0 0 1.5rem;
+  padding: 1rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-x: auto;
+  text-align: center;
+}
+.docs :global(.mermaid-rendered svg) {
+  max-width: 100%;
+  height: auto;
+}
+
+/* ---- Responsive: stack the index above content on narrow screens ---- */
+@media (max-width: 900px) {
+  .shell {
+    flex-direction: column;
+    gap: 0;
+    padding: 0 1.1rem;
+  }
+  .sidebar {
+    position: static;
+    width: auto;
+    max-height: none;
+    padding: 1.5rem 0 0.5rem;
+  }
+  .sidebarInner {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    padding-right: 0;
+    padding-bottom: 1rem;
+    min-height: 0;
+  }
+  .toc {
+    flex-flow: row wrap;
+    gap: 0.25rem 0.5rem;
+  }
+  .main {
+    padding-top: 1.5rem;
+  }
+  .docs {
+    max-width: none;
+  }
+}
