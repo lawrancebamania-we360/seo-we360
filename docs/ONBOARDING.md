@@ -369,6 +369,56 @@ token-encryption key). Each integration self-skips when its key is absent.
   `AGENTS.md`) before relying on a convention.
 - **Brand:** Poppins + the we360 purple (`#5B45E0`). Keep it consistent.
 
+## Product guide: the tabs in plain English
+
+Everything above is for developers. This part is a **non-technical walkthrough of each tab** —
+what it's for, what you can do there, and a simple picture of what happens behind the scenes.
+Screens show live data from the app.
+
+### Blog Clusters
+
+**What it's for.** Blog Clusters is where planned content is organised by topic. A "cluster" is
+a group of related posts around one theme (e.g. *Employee Monitoring*, *Productivity*, *Remote
+Work*). You paste a planned topic and its posts in from your planning sheet, and the tab turns
+that into trackable work: each post can be handed to a writer, who picks it up as a real Sprint
+task. It's the bridge between "here's what we want to write" and "here's who's writing it and
+how it's doing."
+
+![The Blog Clusters tab: topic clusters shown as cards, each with its post count, owner and type](/docs-assets/blog-clusters.jpg)
+
+**What you can do here**
+
+- **See every topic cluster** as a card — how many posts it has, how many are assigned, who owns
+  it, and whether it's a *Blog* or a *Guide*.
+- **Add a cluster** — paste one in from a planning sheet ("New cluster"), or build it by hand.
+- **Filter and search** — by type (Blogs / Guides), by owner, or by searching post titles.
+- **Assign an owner** to a cluster and a **writer** to each post (which creates their Sprint task).
+- **Open a cluster** to see its posts and work the **Search Console panel** — it pulls the real
+  Google searches that cluster shows up for and suggests how to use each one (a new section, an
+  FAQ, a better title), with ready-to-use wording to review and approve.
+- **Export to Excel** — the whole project or a single cluster.
+
+**Under the hood**
+
+```mermaid
+flowchart TD
+  You[You open Blog Clusters] --> List[Cluster cards]
+  List -->|reads| DB[(Your clusters and posts)]
+  List --> Open[Open one cluster]
+  Open --> Posts[Posts: assign writers, owners, types]
+  Open --> Panel[Search Console panel]
+  Posts -->|assign a writer| Task[Becomes a Sprint task]
+  Panel -->|weekly and on demand| Google[Google Search Console]
+  Panel -->|suggests where each term goes + drafts wording| AI[Claude AI]
+  List --> Excel[Export to Excel]
+```
+
+In plain terms: the page reads your saved clusters and posts and shows them as cards. Opening a
+cluster loads its posts plus a Search Console panel. That panel asks Google which searches the
+pages already rank for, then asks Claude where each search term should go and drafts the wording
+— you review and approve. Assigning a writer to a post creates a Sprint task. Everything stays
+scoped to the project you have selected.
+
 ---
 
 *Found something out of date? This file is `docs/ONBOARDING.md`; edit it and re-run

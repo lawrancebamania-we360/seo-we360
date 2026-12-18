@@ -197,6 +197,17 @@
   margin: 2rem 0;
 }
 
+/* Screenshots / images */
+.docs :global(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  margin: 0.5rem 0 1.75rem;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 8%);
+}
+
 /* Rendered mermaid diagrams */
 .docs :global(.mermaid-rendered) {
   margin: 0 0 1.5rem;
