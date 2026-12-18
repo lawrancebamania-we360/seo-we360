@@ -69,6 +69,24 @@ Three ideas carry most of the app:
    Row-Level Security keyed on `has_project_access(project_id)`. Even if app code forgets a
    filter, RLS keeps one project's data out of another's reach.
 
+**Rendering model (why there's barely an API layer).** Pages and section components are
+**React Server Components** by default: they run on the server, call the data layer directly,
+and send finished HTML to the browser. Only the bits that need interactivity (forms, menus,
+charts) are marked `"use client"`. So a page doesn't `fetch()` its own API — it just calls a
+function in `lib/data/`. That's why `app/api/` is small and mostly crons/exports (§7).
+
+**Where does new code go?** The one table to remember:
+
+| You want to… | Put it in |
+|---|---|
+| Read data to show on a page | `lib/data/<feature>.ts` (RLS client) |
+| Change data from a form/button | `lib/actions/<feature>.ts` (server action, zod-validated) |
+| Build or change UI | `components/sections/<feature>/` |
+| Add a page/route | `app/dashboard/<feature>/page.tsx` (thin — calls the loader) |
+| A scheduled job, file export, OAuth, or external webhook | `app/api/...` route handler |
+| Add a DB table or column | `supabase/migrations/` (see §6, §8) |
+| Talk to an external service | `lib/<service>/` (`google`, `hubspot`, `apify`, `email`) |
+
 ## 4. How one request flows
 
 Example: opening **Blog Clusters**.
@@ -140,33 +158,100 @@ supabase/migrations/    the schema, applied in timestamp order (see §6, §8)
 Rule of thumb: reach for `server.ts`. Only use `admin.ts` when there is no signed-in user
 (a cron) or you genuinely must bypass RLS — and then filter by project yourself.
 
+**Three ways data moves — know which you need:**
+
+| Need | Use | Lives in |
+|---|---|---|
+| Show data on a page | a **data loader** (read) | `lib/data/*`, called by a server component |
+| A user changes data | a **server action** (write) | `lib/actions/*` (zod-validated), called from a form/button |
+| Scheduled job, export, OAuth, or an external call | an **API route** | `app/api/*` (see §7) |
+
+Most features only use the first two. The HTTP API in §7 is mainly crons, exports,
+integrations, and a few on-demand AI actions — it is **not** how the pages load their data.
+
 **Degrade-before-migrate:** migrations are applied **by hand** against the database, often
 after the code that uses them is already live. So loaders are written to tolerate a missing
 table/column and fall back (helpers: `isMissingColumn`, `isMissingTable`). Don't be surprised
 by the tiered `select` fallbacks — that's why.
 
-## 7. API routes & cron jobs
+## 7. API reference
 
-Route handlers live in `app/api/*`. They fall into a few groups:
+The HTTP API is the **minority** of the app (remember §6: pages load data directly, not via
+these). It's here for crons, file exports, OAuth, and a few on-demand AI jobs. All handlers
+live in `app/api/*` and return **JSON** unless noted. `[id]` in a path is a URL parameter.
 
-- **Exports** — `blog-clusters/*/export`, `profile/export` (xlsx/CSV downloads).
-- **On-demand actions** — `competitors/*/analyze`, `audit/run-now`, `keywords/suggest`,
-  `articles/generate`, `topic-cluster/generate`, `eeat/analyze`, `gsc/pull-opportunities`.
-- **OAuth** — `oauth/google/start` + `oauth/google/callback` (per-project Google tokens).
-- **Cron jobs** (`app/api/cron/*`) — the scheduled backbone. Each authorizes with
-  `isCronAuthorized()` against `CRON_SECRET`, uses the **admin client**, and iterates projects:
+**Who can call it (the "Auth" column):**
+
+| Label | Means |
+|---|---|
+| **public** | no sign-in needed |
+| **session** | any signed-in `@we360.ai` user |
+| **admin** | an `admin` / `super_admin` (or platform-admin) user |
+| **cron** | server-to-server: `Authorization: Bearer <CRON_SECRET>` |
+
+> Several AI endpoints take `provider` (`claude`/`openai`) and an **optional** `apiKey`. Pass a
+> key to use your own (BYOK); omit it to use the server's keys.
+
+**On-demand actions** (a button in the UI, or a manual call):
+
+| Method & path | Auth | What it does · key inputs |
+|---|---|---|
+| `POST /api/articles/generate` | session | Generate an article outline or full draft. Body: `targetKeyword`, `mode` (`outline`\|`full`), `secondaryKeywords[]`, `provider`, `apiKey?` |
+| `POST /api/topic-cluster/generate` | admin | Build a topic cluster from a seed. Body: `seedKeyword`, `projectId`, `provider`, `apiKey` |
+| `POST /api/topic-cluster/[id]/create-tasks` | admin | Turn a cluster's posts into Sprint tasks |
+| `POST /api/keywords/suggest` | session | AI keyword ideas. Body: `domain`, `industry`, `count` (5–30), `provider`, `apiKey` |
+| `POST /api/eeat/analyze` | admin | Run an E-E-A-T analysis. Body: `projectId`, `provider`, `apiKey` |
+| `POST /api/audit/run-now` | admin | Run the blog/site audit now. Body: `project_id`, `max_urls?`, `include_blog_discovery?` |
+| `POST /api/gsc/pull-opportunities` | admin | Pull GSC "striking-distance" ranking opportunities |
+| `POST /api/competitors/[id]/analyze` | admin | Analyse one competitor |
+| `POST /api/competitors/analyze-all` | admin | Analyse every competitor |
+| `POST /api/competitors/site-health` | session | Competitor site-health check |
+| `POST /api/tasks/[id]/verify` | admin | Mark a task's output verified |
+| `POST\|GET /api/projects/[id]/kickoff` | admin | Run the new-project kickoff pipeline. Query: `phase?` (it calls itself per phase) |
+| `GET /api/projects/[id]/ai-visibility/run-status` | admin | Poll an AI-visibility run. Query: `job_id?` |
+| `POST /api/projects/[id]/refresh-competitor-keywords` | cron/admin | Refresh competitor keyword data |
+| `POST /api/projects/[id]/refresh-intelligence` | cron/admin | Refresh competitor/market intelligence |
+
+**Exports** (return a file download, not JSON):
+
+| Method & path | Auth | What it does |
+|---|---|---|
+| `GET /api/blog-clusters/export` | session | Whole-project keyword workbook (xlsx) |
+| `GET /api/blog-clusters/[id]/export` | session | One cluster's keywords (xlsx) |
+| `GET /api/blog-clusters/[id]/gsc-queries/export` | session | A cluster's GSC queries + plan (xlsx) |
+| `GET /api/profile/export` | session | Export the signed-in user's data |
+
+**OAuth** (Google, per project):
+
+| Method & path | Auth | What it does |
+|---|---|---|
+| `GET /api/oauth/google/start` | public | Begins the Google consent flow (redirects to Google) |
+| `GET /api/oauth/google/callback` | public | Google returns here (`code`, `state`); stores the project's tokens |
+
+**Admin & profile:**
+
+| Method & path | Auth | What it does · key inputs |
+|---|---|---|
+| `PATCH /api/admin/settings` | admin | Platform settings. Body: `signup_open?`, `trial_enabled?`, `trial_days?`, `maintenance_mode?`, `internal_email_domains[]?` |
+| `POST /api/admin/users/[id]/platform-admin` | admin | Grant/revoke platform-admin. Body: `platform_admin` (bool) |
+| `PATCH /api/profile/preferences` | session | Set your preferred AI model. Body: `preferred_ai_model` |
+| `POST /api/profile/delete` | session | Delete your account. Body: `confirm_email` |
+
+**Cron jobs** (`app/api/cron/*`) — the scheduled backbone. Each checks the `CRON_SECRET`
+bearer, uses the **admin client**, and loops over projects. They're triggered by GitHub
+Actions / Vercel schedules (§ external), not called by hand.
 
 | Cron route | Does |
 |---|---|
-| `cron/daily-audit` | runs the blog/site audit |
-| `cron/url-metrics` | daily sitemap + URL snapshot (feeds the "is it live?" check) |
-| `cron/content-distribution` | pulls the team's own posts off blog platforms into Backlink Submissions |
-| `cron/influencer-posts` | scrapes LinkedIn collab engagement (Apify) |
-| `cron/cluster-gsc-queries` | pulls Search Console queries per cluster, routes them |
-| `cron/cluster-gsc-plan` | reads pages + Google top 3, plans title/meta per page (Claude) |
-| `cron/monthly-intelligence` | monthly competitor/market intelligence refresh |
-| `cron/blog-discovery` | discovers new blog posts |
-| `cron/slack-targets` | posts Team Target status to Slack |
+| `GET\|POST /api/cron/daily-audit` | runs the blog/site audit |
+| `GET\|POST /api/cron/url-metrics` | daily sitemap + URL snapshot (feeds the "is it live?" check) |
+| `GET\|POST /api/cron/content-distribution` | pulls the team's own posts off blog platforms into Backlink Submissions |
+| `GET\|POST /api/cron/influencer-posts` | scrapes LinkedIn collab engagement (Apify) |
+| `GET\|POST /api/cron/cluster-gsc-queries` | pulls Search Console queries per cluster, routes them. Query: `?since=<ISO>` |
+| `GET /api/cron/cluster-gsc-plan` | reads pages + Google top 3, plans title/meta per page (Claude). Query: `?since=<ISO>` |
+| `GET\|POST /api/cron/monthly-intelligence` | monthly competitor/market intelligence refresh |
+| `GET\|POST /api/cron/blog-discovery` | discovers new blog posts |
+| `GET /api/cron/slack-targets` | posts Team Target status to Slack |
 
 ## 8. Auth, roles & multi-project
 
