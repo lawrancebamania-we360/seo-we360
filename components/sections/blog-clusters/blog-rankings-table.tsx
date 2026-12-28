@@ -101,11 +101,11 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
     }
   };
 
-  const th = (key: Key, label: string, opts: { right?: boolean; w?: string; title?: string } = {}) => {
+  const th = (key: Key, label: string, opts: { right?: boolean; w?: string; title?: string; pin?: string } = {}) => {
     const active = sort.key === key;
     const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
     return (
-      <th key={key} className={cn("sticky top-0 z-10 border-b border-border bg-muted px-2.5 py-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground", opts.right ? "text-right" : "text-left", opts.w)}
+      <th key={key} className={cn("sticky top-0 z-10 border-b border-border bg-muted px-2.5 py-2 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground", opts.right ? "text-right" : "text-left", opts.w, opts.pin && `z-30 ${opts.pin}`)}
         title={opts.title} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
         <button type="button" onClick={() => onSort(key)} className={cn("inline-flex items-center gap-1 text-left uppercase hover:text-foreground", opts.right && "flex-row-reverse text-right", active && "text-foreground")}>
           <span>{label}</span><Icon className={cn("size-3 shrink-0", !active && "opacity-40")} />
@@ -165,8 +165,8 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
         <table className="w-full min-w-[1900px] border-separate border-spacing-0 text-[12.5px]">
           <thead>
             <tr>
-              {th("sno", "Sno.", { w: "w-14" })}
-              {th("url", "Blog URL", { w: "w-[300px]" })}
+              {th("sno", "Sno.", { w: "w-14 min-w-14", pin: PIN_SNO })}
+              {th("url", "Blog URL", { w: "w-[300px] min-w-[300px]", pin: PIN_URL })}
               {th("cluster", "Cluster Name", { w: "w-[170px]" })}
               {th("keyword", "Blog keyword", { w: "w-[190px]" })}
               {th("volume", "Ahrefs Volume", { right: true, w: "w-[110px]" })}
@@ -191,9 +191,9 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
               const t = tracking(r);
               const editable = data.trackingReady;
               return (
-                <tr key={r.urlKey} className="align-top hover:bg-muted/30 [&>td]:border-b [&>td]:border-border/60">
-                  <td className="px-2.5 py-2 font-mono text-[11.5px] text-muted-foreground">{sno.get(r.urlKey)}</td>
-                  <td className="px-2.5 py-2">
+                <tr key={r.urlKey} className="group/row align-top hover:bg-muted/30 [&>td]:border-b [&>td]:border-border/60">
+                  <td className={cn("px-2.5 py-2 font-mono text-[11.5px] text-muted-foreground", PIN_SNO, PIN_CELL)}>{sno.get(r.urlKey)}</td>
+                  <td className={cn("px-2.5 py-2", PIN_URL, PIN_CELL)}>
                     <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1 text-[#5B45E0] [overflow-wrap:anywhere] hover:underline dark:text-[#7B62FF]">
                       {r.urlKey}<ExternalLink className="mt-0.5 size-3 shrink-0" />
                     </a>
@@ -243,6 +243,11 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
     </div>
   );
 }
+
+// BC-16: Sno. and Blog URL stay pinned on the left while the rest scrolls sideways.
+const PIN_SNO = "sticky left-0";
+const PIN_URL = "sticky left-14 shadow-[inset_-1px_0_0_var(--border),8px_0_10px_-8px_rgb(0_0_0/0.18)]";
+const PIN_CELL = "z-20 bg-background group-hover/row:bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]";
 
 const cellInput = (empty: boolean) =>
   cn("h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-[12.5px] outline-none hover:border-border focus:border-primary/40 focus:bg-background disabled:cursor-not-allowed disabled:hover:border-transparent", empty && "text-muted-foreground");
