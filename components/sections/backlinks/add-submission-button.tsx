@@ -87,6 +87,8 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   const [bulkAssignTarget, setBulkAssignTarget] = useState(UNASSIGNED);
   const [commitBusy, setCommitBusy] = useState(false);
   const [commitError, setCommitError] = useState<string | null>(null);
+  // BS-4: rows the import left out (exact repeats etc.), shown in a box after it finishes.
+  const [skippedRows, setSkippedRows] = useState<{ website: string; submission_date: string; submission_url: string; reason: string }[]>([]);
 
   const reset = () => {
     setView("form");
@@ -202,6 +204,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
     toast.success(`Imported ${r.itemsCreated ?? 0} submission${(r.itemsCreated ?? 0) === 1 ? "" : "s"}${websitesNote}${restoredNote}${skippedNote}.`);
     setOpen(false);
     reset();
+    if (r.skippedRows?.length) setSkippedRows(r.skippedRows);
     router.refresh();
   };
 
@@ -412,6 +415,42 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
               </DialogFooter>
             </>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={skippedRows.length > 0} onOpenChange={(v) => { if (!v) setSkippedRows([]); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[720px] [&>*]:min-w-0">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2"><AlertTriangle className="size-4 text-warning-600" /> {skippedRows.length} row{skippedRows.length === 1 ? " was" : "s were"} not imported</DialogTitle>
+            <DialogDescription>Everything else was saved. These rows were left out:</DialogDescription>
+          </DialogHeader>
+          <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full text-[12.5px]">
+              <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  <th className="px-2.5 py-2 text-left font-semibold">#</th>
+                  <th className="px-2.5 py-2 text-left font-semibold">Platform</th>
+                  <th className="px-2.5 py-2 text-left font-semibold">Date</th>
+                  <th className="px-2.5 py-2 text-left font-semibold">Link</th>
+                  <th className="px-2.5 py-2 text-left font-semibold">Why</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/60">
+                {skippedRows.map((s, i) => (
+                  <tr key={i} className="align-top">
+                    <td className="px-2.5 py-2 text-muted-foreground">{i + 1}</td>
+                    <td className="px-2.5 py-2 font-medium text-foreground">{s.website}</td>
+                    <td className="whitespace-nowrap px-2.5 py-2 text-muted-foreground">{s.submission_date}</td>
+                    <td className="max-w-[240px] px-2.5 py-2 text-muted-foreground [overflow-wrap:anywhere]">{s.submission_url}</td>
+                    <td className="px-2.5 py-2 text-warning-700 dark:text-warning-300">{s.reason}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <DialogFooter>
+            <Button variant="brand" onClick={() => setSkippedRows([])}>OK</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </>

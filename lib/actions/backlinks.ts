@@ -250,6 +250,8 @@ export interface CommitBacklinksImportResult {
   websitesCreated?: number;
   /** Websites that had been removed and came back because the paste named them again. */
   websitesRestored?: number;
+  /** BS-4: the rows that were not saved, and why - shown to the user after the import. */
+  skippedRows?: { website: string; submission_date: string; submission_url: string; reason: string }[];
 }
 
 // Ticket 35 (step 2 of 2): the actual write - same find-or-create/dedupe/
@@ -282,11 +284,17 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
   let websitesCreated = 0;
   let websitesRestored = 0;
   const websiteIdCache = new Map<string, string>();
+  const skippedRows: NonNullable<CommitBacklinksImportResult["skippedRows"]> = [];
+  const skip = (row: { website: string; submission_date: string; submission_url: string }, reason: string) => {
+    itemsSkipped++;
+    skippedRows.push({ website: row.website, submission_date: row.submission_date, submission_url: row.submission_url, reason });
+  };
 
   for (const row of rows) {
     const domain = hostFromUrl(row.website) || row.website.trim().toLowerCase();
     const date = normalizeDate(row.submission_date);
-    if (!domain || !date) { itemsSkipped++; continue; }
+    if (!domain) { skip(row, "Platform name missing"); continue; }
+    if (!date) { skip(row, "Date not readable"); continue; }
 
     let websiteId = websiteIdCache.get(domain);
     if (!websiteId) {
@@ -299,7 +307,7 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
       } else {
         const { data: created, error: createErr } = await admin
           .from("backlink_websites").insert({ project_id, domain, created_by: user.id, ...(bySite ? { site: listSite } : {}) }).select("id").single();
-        if (createErr || !created) { itemsSkipped++; continue; }
+        if (createErr || !created) { skip(row, "Could not add the platform"); continue; }
         websiteId = (created as { id: string }).id;
         websitesCreated++;
       }
@@ -317,7 +325,7 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
       .in("submission_url", urlVariants(row.submission_url))
       .limit(1)
       .maybeSingle();
-    if (dup) { itemsSkipped++; continue; }
+    if (dup) { skip(row, "Already logged (same platform, date and link)"); continue; }
 
     const blogPostRaw = row.blog_post.trim();
     let blogPostUrl: string | null = null;
@@ -343,12 +351,12 @@ export async function commitBacklinksImport(input: z.infer<typeof CommitInput>):
       withSite = false;
       ({ error: insertErr } = await admin.from("backlink_submissions").insert(insertRow));
     }
-    if (insertErr) { itemsSkipped++; continue; }
+    if (insertErr) { skip(row, "Could not be saved"); continue; }
     itemsCreated++;
   }
 
   revalidatePath("/dashboard/backlinks");
-  return { ok: true, itemsCreated, itemsSkipped, websitesCreated, websitesRestored };
+  return { ok: true, itemsCreated, itemsSkipped, websitesCreated, websitesRestored, skippedRows };
 }
 
 const AddWebsiteInput = z.object({
