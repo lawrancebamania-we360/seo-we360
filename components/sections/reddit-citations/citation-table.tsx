@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Plus, Loader2, ExternalLink, Pencil, Trash2, Check, AlertTriangle, Copy } from "lucide-react";
+import { Plus, Loader2, ExternalLink, Pencil, Trash2, Check, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Combobox } from "@/components/ui/combobox";
@@ -305,7 +305,7 @@ function DuplicatePill({ row }: { row: RedditCitationRow }) {
       <button type="button" onClick={() => setOpen(true)}
         title="This Reddit thread was used before. Click to see where."
         className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-warning-300 bg-warning-50 px-2 py-0.5 text-[10.5px] font-semibold text-warning-700 hover:bg-warning-100 dark:border-warning-500/40 dark:bg-warning-500/15 dark:text-warning-300">
-        <Copy className="size-3" /> Duplicate
+        <AlertTriangle className="size-3" /> Duplicate
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[640px] [&>*]:min-w-0">
