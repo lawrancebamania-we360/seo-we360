@@ -17,6 +17,8 @@ import { currentMonthKey } from "@/lib/data/reddit-citations";
 import {
   removeCitationAddedLog, removeCitationPublishedLog, logKeywordPlan,
 } from "@/lib/reddit-citations/target-log";
+import { isRedditShareLink, redditThreadId, type RedditThreadUse } from "@/lib/reddit-citations/thread";
+import { earlierUses, loadThreadUses, resolveRedditShareLink } from "@/lib/reddit-citations/duplicates";
 
 type Result = { ok: boolean; error?: string };
 const PAGE = "/dashboard/reddit-citations";
@@ -151,6 +153,8 @@ export async function addRedditCitation(input: z.infer<typeof AddInput>): Promis
   if (reddit_link && reddit_link.trim()) {
     link = toExternalUrl(reddit_link) ?? null;
     if (!link) return { ok: false, error: "That Reddit link doesn't look like a web address." };
+    // RC-1: a share link hides the thread - save the real thread link it opens to.
+    if (isRedditShareLink(link)) link = (await resolveRedditShareLink(link)) ?? link;
   }
   const owner = owner_id ?? auth.actor.userId;
 
@@ -195,6 +199,8 @@ export async function updateRedditCitation(input: z.infer<typeof UpdateInput>): 
   if (reddit_link && reddit_link.trim()) {
     link = toExternalUrl(reddit_link) ?? null;
     if (!link) return { ok: false, error: "That Reddit link doesn't look like a web address." };
+    // RC-1: a share link hides the thread - save the real thread link it opens to.
+    if (isRedditShareLink(link)) link = (await resolveRedditShareLink(link)) ?? link;
   }
   const owner = owner_id ?? item.owner_id;
 
@@ -265,4 +271,53 @@ export async function deleteRedditCitation(input: z.infer<typeof DeleteItemInput
   revalidatePath(`${PAGE}/${item.cluster_id}`);
   revalidatePath(PAGE);
   return { ok: true };
+}
+
+// ---- RC-2: has this Reddit thread been used before? ------------------------
+
+const DuplicateInput = z.object({
+  cluster_id: ID,
+  reddit_link: z.string().trim().max(2000),
+  /** Editing: leave the citation being edited out of the matches. */
+  exclude_item_id: ID.optional(),
+});
+
+export interface RedditDuplicateCheck {
+  ok: boolean;
+  error?: string;
+  /** The thread's id, or null when it isn't a Reddit thread link (or a share link that couldn't be opened). */
+  threadId: string | null;
+  /** The real thread link, when a share link was opened. */
+  resolvedLink: string | null;
+  /** Every other citation (any month) on the same thread, oldest first. */
+  matches: RedditThreadUse[];
+}
+
+/** Warn-only check used by the Add / Edit citation form. Never blocks a save. */
+export async function checkRedditDuplicate(input: z.infer<typeof DuplicateInput>): Promise<RedditDuplicateCheck> {
+  const none = { threadId: null, resolvedLink: null, matches: [] };
+  const parsed = DuplicateInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request.", ...none };
+  const { cluster_id, reddit_link, exclude_item_id } = parsed.data;
+  const cluster = await loadCluster(cluster_id);
+  if (!cluster) return { ok: false, error: "That month wasn't found.", ...none };
+  const auth = await authorize(cluster.projectId);
+  if ("error" in auth) return { ok: false, error: auth.error, ...none };
+
+  let link = toExternalUrl(reddit_link) ?? reddit_link;
+  let resolvedLink: string | null = null;
+  if (isRedditShareLink(link)) {
+    resolvedLink = await resolveRedditShareLink(link);
+    if (resolvedLink) link = resolvedLink;
+  }
+  const threadId = redditThreadId(link);
+  if (!threadId) return { ok: true, threadId: null, resolvedLink, matches: [] };
+
+  const supabase = await createClient();
+  const uses = await loadThreadUses(supabase, cluster.projectId);
+  // Everything else on this thread counts: a new citation comes after all of them.
+  const matches = earlierUses(uses.filter((u) => u.itemId !== exclude_item_id), {
+    itemId: "~new", threadId, createdAt: "9999-12-31T00:00:00Z",
+  });
+  return { ok: true, threadId, resolvedLink, matches };
 }

@@ -5,6 +5,8 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { isMissingTable } from "@/lib/team-targets/db";
+import { earlierUses, loadThreadUses } from "@/lib/reddit-citations/duplicates";
+import { redditThreadId, type RedditThreadUse } from "@/lib/reddit-citations/thread";
 
 // "2026-10" -> "Oct 26". Falls back to the raw key if it isn't YYYY-MM.
 export function monthLabel(monthKey: string): string {
@@ -45,6 +47,9 @@ export interface RedditCitationRow {
   ownerName: string | null;
   published: boolean;
   publishedUrl: string | null;
+  createdAt: string;
+  /** RC-3: earlier citations (any month) on the same Reddit thread; non-empty = this one is a duplicate. */
+  earlierUses: RedditThreadUse[];
 }
 
 export interface RedditClusterDetail {
@@ -117,21 +122,26 @@ export async function getRedditClusterDetail(projectId: string, clusterId: strin
 
   const { data: itemsData } = await supabase
     .from("reddit_citation_items")
-    .select("id, position, prompt, source, reddit_link, example, owner_id, published, published_url")
+    .select("id, position, prompt, source, reddit_link, example, owner_id, published, published_url, created_at")
     .eq("cluster_id", clusterId)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
   const rows = (itemsData ?? []) as {
     id: string; position: number; prompt: string; source: string | null; reddit_link: string | null;
-    example: string | null; owner_id: string | null; published: boolean; published_url: string | null;
+    example: string | null; owner_id: string | null; published: boolean; published_url: string | null; created_at: string;
   }[];
 
-  const names = await nameMap(supabase, rows.map((r) => r.owner_id ?? "").filter(Boolean));
+  const [names, uses] = await Promise.all([
+    nameMap(supabase, rows.map((r) => r.owner_id ?? "").filter(Boolean)),
+    // RC-3: every thread used in this project, to mark the later repeats.
+    loadThreadUses(supabase, projectId).catch(() => []),
+  ]);
 
   const items: RedditCitationRow[] = rows.map((r) => ({
     id: r.id, position: r.position, prompt: r.prompt, source: r.source, redditLink: r.reddit_link,
     example: r.example, ownerId: r.owner_id, ownerName: r.owner_id ? names.get(r.owner_id) ?? null : null,
-    published: r.published, publishedUrl: r.published_url,
+    published: r.published, publishedUrl: r.published_url, createdAt: r.created_at,
+    earlierUses: earlierUses(uses, { itemId: r.id, threadId: redditThreadId(r.reddit_link), createdAt: r.created_at }),
   }));
 
   return {

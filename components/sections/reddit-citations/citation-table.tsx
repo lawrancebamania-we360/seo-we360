@@ -5,10 +5,11 @@
 // her "Publish Reddit citations" target). Prompt | Source | Reddit link |
 // Examples | Owner | Published.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Plus, Loader2, ExternalLink, Pencil, Trash2, Check } from "lucide-react";
+import { Plus, Loader2, ExternalLink, Pencil, Trash2, Check, AlertTriangle, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Combobox } from "@/components/ui/combobox";
@@ -16,8 +17,10 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { cn } from "@/lib/utils";
 import { toExternalUrl } from "@/lib/url";
 import {
-  addRedditCitation, updateRedditCitation, deleteRedditCitation, setCitationPublished,
+  addRedditCitation, updateRedditCitation, deleteRedditCitation, setCitationPublished, checkRedditDuplicate,
+  type RedditDuplicateCheck,
 } from "@/lib/actions/reddit-citations";
+import type { RedditThreadUse } from "@/lib/reddit-citations/thread";
 import type { RedditCitationRow } from "@/lib/data/reddit-citations";
 
 type Member = { id: string; name: string };
@@ -82,6 +85,7 @@ export function CitationTable({ clusterId, items, members, currentUserId, canMan
                         <ExternalLink className="ml-1 inline size-3 align-[-1px]" />
                       </a>
                     ) : <span className="text-muted-foreground">—</span>}
+                    {r.earlierUses.length > 0 && <DuplicatePill row={r} />}
                   </td>
                   <td className="px-3 py-2.5"><CommentCell text={r.example} /></td>
                   <td className="px-3 py-2.5 text-[12.5px] text-muted-foreground [overflow-wrap:anywhere]">{r.ownerName ?? "—"}</td>
@@ -191,6 +195,24 @@ function CitationDialog({ clusterId, row, members, currentUserId, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const set = (k: keyof Draft, v: string) => setD((p) => ({ ...p, [k]: v }));
 
+  // RC-2: once a Reddit link is pasted, check every month for the same thread (warn only).
+  const [dup, setDup] = useState<{ link: string; result: RedditDuplicateCheck } | null>(null);
+  const linkNow = d.reddit_link.trim();
+  const unchanged = !!row && linkNow === (row.redditLink ?? "").trim();
+  useEffect(() => {
+    if (!linkNow || unchanged || !/reddit\.com|redd\.it/i.test(linkNow)) return;
+    let live = true;
+    const t = setTimeout(() => {
+      checkRedditDuplicate({ cluster_id: clusterId, reddit_link: linkNow, exclude_item_id: row?.id })
+        .then((result) => { if (live) setDup({ link: linkNow, result }); })
+        .catch(() => {});
+    }, 500);
+    return () => { live = false; clearTimeout(t); };
+  }, [linkNow, unchanged, clusterId, row?.id]);
+  const check = dup && dup.link === linkNow && !unchanged ? dup.result : null;
+  const checking = !!linkNow && !unchanged && /reddit\.com|redd\.it/i.test(linkNow) && !check;
+  const matches = check?.matches ?? [];
+
   const submit = async () => {
     if (busy || !d.prompt.trim()) { setError("Enter the prompt."); return; }
     setBusy(true); setError(null);
@@ -232,6 +254,19 @@ function CitationDialog({ clusterId, row, members, currentUserId, onClose }: {
           </div>
           <Field label="Reddit link">
             <Input value={d.reddit_link} onChange={(e) => set("reddit_link", e.target.value)} placeholder="https://www.reddit.com/r/..." maxLength={2000} />
+            {checking && <p className="mt-1 flex items-center gap-1 text-[11.5px] text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Checking if this thread was used before...</p>}
+            {check?.resolvedLink && <p className="mt-1 text-[11.5px] text-muted-foreground [overflow-wrap:anywhere]">Share link opens: {check.resolvedLink}</p>}
+            {matches.length > 0 && (
+              <div className="mt-2 rounded-md border border-warning-300 bg-warning-50 px-3 py-2 text-[12.5px] text-warning-800 dark:border-warning-500/40 dark:bg-warning-500/10 dark:text-warning-300">
+                <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="size-3.5" /> This thread was already used {matches.length === 1 ? "once" : `${matches.length} times`}</div>
+                <ul className="mt-1 space-y-0.5">
+                  {matches.map((m) => (
+                    <li key={m.itemId} className="[overflow-wrap:anywhere]">{m.monthLabel} · {m.ownerName ?? "No owner"} · &ldquo;{m.prompt}&rdquo;</li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-[11.5px] opacity-80">You can still {row ? "save" : "add"} it; it will be marked Duplicate.</p>
+              </div>
+            )}
           </Field>
           <Field label="Comment Content">
             <textarea value={d.example} onChange={(e) => set("example", e.target.value)}
@@ -243,7 +278,7 @@ function CitationDialog({ clusterId, row, members, currentUserId, onClose }: {
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={busy}>Cancel</Button>
           <Button variant="brand" onClick={submit} disabled={busy || !d.prompt.trim()} className="gap-1.5">
-            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />} {row ? "Save" : "Add"}
+            {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />} {row ? "Save" : "Add"}{matches.length ? " anyway" : ""}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -257,5 +292,57 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       <label className="mb-1 block text-xs font-medium text-muted-foreground">{label}</label>
       {children}
     </div>
+  );
+}
+
+// RC-3 / RC-4: a small "Duplicate" pill on a citation whose thread was used
+// earlier; clicking it lists every earlier use.
+function DuplicatePill({ row }: { row: RedditCitationRow }) {
+  const [open, setOpen] = useState(false);
+  const uses = row.earlierUses;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}
+        title="This Reddit thread was used before. Click to see where."
+        className="mt-1.5 inline-flex items-center gap-1 rounded-full border border-warning-300 bg-warning-50 px-2 py-0.5 text-[10.5px] font-semibold text-warning-700 hover:bg-warning-100 dark:border-warning-500/40 dark:bg-warning-500/15 dark:text-warning-300">
+        <Copy className="size-3" /> Duplicate
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-[640px] [&>*]:min-w-0">
+          <DialogHeader>
+            <DialogTitle>Duplicate Reddit thread</DialogTitle>
+            <DialogDescription>
+              &ldquo;{row.prompt}&rdquo; uses a thread that was already used {uses.length === 1 ? "once" : `${uses.length} times`} before.
+            </DialogDescription>
+          </DialogHeader>
+          <ul className="space-y-2.5">
+            {uses.map((u) => <UseCard key={u.itemId} use={u} />)}
+          </ul>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function UseCard({ use: u }: { use: RedditThreadUse }) {
+  const link = toExternalUrl(u.redditLink);
+  const added = new Date(u.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" });
+  return (
+    <li className="rounded-lg border border-border p-3 text-[13px]">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Link href={`/dashboard/reddit-citations/${u.clusterId}`} className="font-semibold text-[#5B45E0] hover:underline dark:text-[#7B62FF]">{u.monthLabel}</Link>
+        <span className={cn("rounded-full px-2 py-0.5 text-[10.5px] font-semibold", u.published ? "bg-success-500/15 text-success-700 dark:text-success-400" : "bg-muted text-muted-foreground")}>
+          {u.published ? "Published" : "Not published"}
+        </span>
+      </div>
+      <dl className="mt-1.5 grid grid-cols-[88px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[12.5px]">
+        <dt className="text-muted-foreground">Prompt</dt><dd className="text-foreground [overflow-wrap:anywhere]">{u.prompt}</dd>
+        <dt className="text-muted-foreground">Owner</dt><dd className="text-foreground">{u.ownerName ?? "—"}</dd>
+        <dt className="text-muted-foreground">Added on</dt><dd className="text-foreground">{added}</dd>
+        <dt className="text-muted-foreground">Reddit link</dt>
+        <dd className="[overflow-wrap:anywhere]">{link ? <a href={link} target="_blank" rel="noopener noreferrer" className="text-[#5B45E0] hover:underline dark:text-[#7B62FF]">{link.replace(/^https?:\/\/(www\.)?/i, "")}</a> : "—"}</dd>
+        <dt className="text-muted-foreground">Comment</dt><dd className="whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">{u.example || "—"}</dd>
+      </dl>
+    </li>
   );
 }
