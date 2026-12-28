@@ -19,6 +19,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { importClusterPaste, createClusterManual } from "@/lib/actions/blog-clusters";
 import { ClusterPostForm, EMPTY_POST, isPostValid, toPostInput, type PostFormValues } from "@/components/sections/blog-clusters/cluster-post-form";
 import { CLUSTER_KIND_LABEL, CLUSTER_KINDS, type ClusterKind } from "@/lib/content-pipeline/content-type";
+import { ColumnMapper, DownloadFormatButton, useColumnMapping } from "@/components/sections/blog-clusters/column-mapper";
 
 export function NewClusterButton({ projectId }: { projectId: string }) {
   const router = useRouter();
@@ -30,9 +31,10 @@ export function NewClusterButton({ projectId }: { projectId: string }) {
   const [post, setPost] = useState<PostFormValues>(EMPTY_POST);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const columns = useColumnMapping(pasted);
 
   const reset = () => { setClusterName(""); setPasted(""); setPost(EMPTY_POST); setKind("blog"); setMode("paste"); setError(null); };
-  const canSubmit = clusterName.trim() !== "" && (mode === "paste" ? pasted.trim() !== "" : isPostValid(post));
+  const canSubmit = clusterName.trim() !== "" && (mode === "paste" ? pasted.trim() !== "" && columns.titleMapped : isPostValid(post));
 
   const submit = async () => {
     if (busy || !canSubmit) return;
@@ -40,7 +42,7 @@ export function NewClusterButton({ projectId }: { projectId: string }) {
     setError(null);
     try {
       if (mode === "paste") {
-        const r = await importClusterPaste({ project_id: projectId, cluster_name: clusterName.trim(), pasted_text: pasted, kind });
+        const r = await importClusterPaste({ project_id: projectId, cluster_name: clusterName.trim(), pasted_text: columns.mappedText(), kind });
         if (!r.ok || !r.clusterId) { setError(r.error ?? "Could not import that cluster."); return; }
         toast.success(`Imported ${r.itemsCreated ?? 0} post${(r.itemsCreated ?? 0) === 1 ? "" : "s"}${r.itemsSkipped ? ` (${r.itemsSkipped} row${r.itemsSkipped === 1 ? "" : "s"} skipped - missing a title)` : ""}.`);
         setOpen(false); reset();
@@ -96,7 +98,10 @@ export function NewClusterButton({ projectId }: { projectId: string }) {
                 <TabsTrigger value="manual" className="flex-1">Build manually</TabsTrigger>
               </TabsList>
               <TabsContent value="paste" className="mt-3">
-                <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="cluster-paste">Pasted rows</label>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-muted-foreground" htmlFor="cluster-paste">Pasted rows</label>
+                  <DownloadFormatButton className="h-7" />
+                </div>
                 <textarea
                   id="cluster-paste"
                   value={pasted}
@@ -104,7 +109,8 @@ export function NewClusterButton({ projectId }: { projectId: string }) {
                   placeholder="Content Title	Category	Blog Category	Funnel Stage	..."
                   className="h-64 w-full resize-y rounded-md border border-border bg-background px-3 py-2 font-mono text-[11px] leading-relaxed outline-none focus:border-primary/40"
                 />
-                <p className="mt-1 text-[11px] text-muted-foreground">Select the header row + every data row in your sheet and paste. Columns are matched by name, so order doesn&apos;t matter.</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">Select the header row + every data row in your sheet and paste. Columns are matched by name, so order doesn&apos;t matter; check or change the matches below.</p>
+                <ColumnMapper state={columns} />
               </TabsContent>
               <TabsContent value="manual" className="mt-3">
                 <ClusterPostForm values={post} onChange={setPost} idPrefix="newcluster" />

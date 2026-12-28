@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { bulkPasteClusterDetails } from "@/lib/actions/blog-clusters";
+import { ColumnMapper, DownloadFormatButton, useColumnMapping } from "@/components/sections/blog-clusters/column-mapper";
 
 export function BulkPasteDetailsButton({ projectId, clusterId }: { projectId: string; clusterId: string }) {
   const router = useRouter();
@@ -19,14 +20,15 @@ export function BulkPasteDetailsButton({ projectId, clusterId }: { projectId: st
   const [text, setText] = useState("");
   const [saving, setSaving] = useState(false);
   const [unmatched, setUnmatched] = useState<string[]>([]);
+  const columns = useColumnMapping(text, { slugIsEnough: true });
 
   const close = () => { if (!saving) { setOpen(false); setText(""); setUnmatched([]); } };
 
   const save = async () => {
-    if (saving || !text.trim()) return;
+    if (saving || !text.trim() || !columns.titleMapped) return;
     setSaving(true);
     try {
-      const r = await bulkPasteClusterDetails({ project_id: projectId, cluster_id: clusterId, pasted_text: text });
+      const r = await bulkPasteClusterDetails({ project_id: projectId, cluster_id: clusterId, pasted_text: columns.mappedText() });
       if (!r.ok) { toast.error(r.error ?? "Could not paste the details."); return; }
       toast.success(`Updated ${r.updated} post${r.updated === 1 ? "" : "s"}.`);
       router.refresh();
@@ -42,7 +44,7 @@ export function BulkPasteDetailsButton({ projectId, clusterId }: { projectId: st
         <ClipboardPaste className="size-3.5" /> Bulk paste details
       </Button>
       <Dialog open={open} onOpenChange={(v) => (v ? setOpen(true) : close())}>
-        <DialogContent className="sm:max-w-[680px]">
+        <DialogContent className="max-h-[88vh] overflow-y-auto sm:max-w-[680px]">
           <DialogHeader>
             <DialogTitle>Bulk paste post details</DialogTitle>
             <DialogDescription>
@@ -50,7 +52,9 @@ export function BulkPasteDetailsButton({ projectId, clusterId }: { projectId: st
               Rows are matched to posts by Content Title, else URL Slug. Empty cells leave the saved value as it is.
             </DialogDescription>
           </DialogHeader>
+          <div className="flex justify-end"><DownloadFormatButton className="h-7" /></div>
           <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={10} placeholder={"Content Title\tPrimary Keyword\tSupporting Keyword 1\tVolume 1\tH2 Candidates\t..."} className="font-mono text-[12px]" />
+          <ColumnMapper state={columns} />
           {unmatched.length > 0 && (
             <div className="rounded-md border border-warning-300 bg-warning-50/50 p-2.5 text-[12px] dark:bg-warning-500/10">
               <div className="font-semibold text-foreground">{unmatched.length} row{unmatched.length === 1 ? "" : "s"} didn&apos;t match a post - check the title or URL slug:</div>
@@ -59,7 +63,7 @@ export function BulkPasteDetailsButton({ projectId, clusterId }: { projectId: st
           )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={close} disabled={saving}>{unmatched.length ? "Done" : "Cancel"}</Button>
-            <Button type="button" variant="brand" onClick={save} disabled={saving || !text.trim()} className="gap-1.5">
+            <Button type="button" variant="brand" onClick={save} disabled={saving || !text.trim() || !columns.titleMapped} className="gap-1.5">
               {saving && <Loader2 className="size-3.5 animate-spin" />} Update posts
             </Button>
           </DialogFooter>

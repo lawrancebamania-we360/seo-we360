@@ -24,6 +24,7 @@ import { parseGscQueries } from "@/lib/blog-clusters/export-rows";
 import { lastSegment, normalizeKeyword } from "@/lib/blog-clusters/query-match";
 import { usagesFromLegacy } from "@/lib/blog-clusters/query-insights";
 import type { PostGscQuery } from "@/lib/types/cluster-gsc";
+import { matchColumn } from "@/lib/blog-clusters/columns";
 
 const ImportInput = z.object({
   project_id: z.string().uuid(),
@@ -110,7 +111,10 @@ function parsePastedRows(pastedText: string): { rows: ParsedRow[]; skipped: numb
   const lines = pastedText.replace(/\r\n/g, "\n").split("\n").filter((l) => l.trim().length > 0);
   if (lines.length < 2) return { rows: [], skipped: 0 };
 
-  const headerCells = lines[0].split("\t").map((h) => normalizeHeader(h));
+  // BC-5/BC-7: each header is recognised by its canonical name or a common
+  // alternative ("Vol/mo (US)", "Search volume", "Keyword"...); the paste
+  // dialogs rewrite the header row to the person's own column mapping.
+  const headerCells = lines[0].split("\t").map((h) => matchColumn(h) ?? normalizeHeader(h));
   // Map column index -> canonical key (or a "Supporting Keyword N" / "Volume N" slot).
   const colKey: Array<{ key: string; n?: number } | null> = headerCells.map((h) => {
     if (HEADER_MAP[h]) return { key: HEADER_MAP[h] };
