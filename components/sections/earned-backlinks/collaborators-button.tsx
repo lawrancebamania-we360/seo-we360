@@ -47,7 +47,7 @@ export function CollaboratorsButton({ collaborators, ready }: { collaborators: B
           <DialogHeader>
             <DialogTitle>Backlink collaborators · {collaborators.length}</DialogTitle>
             <DialogDescription>
-              Everyone we&apos;ve built links with, one row per website. Filled in from the details added with each backlink.
+              Everyone we&apos;ve built links with (paid links left out), one row per website. Filled in from the details added with each backlink.
             </DialogDescription>
           </DialogHeader>
           {!ready && (

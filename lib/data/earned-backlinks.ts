@@ -5,6 +5,7 @@
 // pattern).
 
 import { createClient } from "@/lib/supabase/server";
+import { normalizeLinkType } from "@/lib/backlinks/collaborator-options";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
 import type { BacklinkRange } from "@/lib/data/backlinks";
 import { getGa4BacklinkTraffic } from "@/lib/google/ga4";
@@ -216,6 +217,8 @@ export async function getBacklinkCollaborators(projectId: string): Promise<{ row
   };
   const by = new Map<string, BacklinkCollaborator>();
   for (const r of (res.data ?? []) as unknown as Row[]) {
+    // BL-6: paid links aren't collaborations - leave them out (untyped links stay).
+    if (normalizeLinkType(r.link_type) === "Paid") continue;
     const k = siteKey(r.website);
     if (!k) continue;
     const c = by.get(k) ?? {
