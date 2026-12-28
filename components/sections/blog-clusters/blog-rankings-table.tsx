@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { saveBlogTracking } from "@/lib/actions/blog-tracking";
 import type { BlogRankingRow, BlogRankingsResult, BlogTracking } from "@/lib/data/blog-rankings";
 
-type Key = "sno" | "url" | "cluster" | "keyword" | "volume" | "updated" | "ranking" | "clicks" | "impressions" | "ctr" | "position" | "action" | "reason" | "mergeTo" | "priority" | "inTool";
+type Key = "sno" | "url" | "type" | "cluster" | "keyword" | "volume" | "updated" | "ranking" | "clicks" | "impressions" | "ctr" | "position" | "action" | "reason" | "mergeTo" | "priority" | "inTool";
 type Field = keyof BlogTracking;
 
 const NUM = new Intl.NumberFormat("en-US");
@@ -32,6 +32,7 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
   const [q, setQ] = useState("");
   const [cluster, setCluster] = useState("");
   const [inTool, setInTool] = useState<"" | "yes" | "no">("");
+  const [postType, setPostType] = useState<"" | "blog" | "guide">("");
   const [sort, setSort] = useState<{ key: Key; dir: "asc" | "desc" }>({ key: "impressions", dir: "desc" });
   // Notes typed on this page, ahead of the next server render.
   const [edits, setEdits] = useState<Record<string, Partial<BlogTracking>>>({});
@@ -56,12 +57,14 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
     const rows = data.rows.filter((r) =>
       (!cluster || r.clusterName === cluster) &&
       (!inTool || (inTool === "yes") === r.inTool) &&
+      (!postType || typeOf(r) === postType) &&
       matchesQuery(q, r.urlKey, r.clusterName, r.keyword, r.tracking.action, r.tracking.reason));
     const val = (r: BlogRankingRow): string | number | null => {
       const t = { ...r.tracking, ...edits[r.urlKey] };
       switch (sort.key) {
         case "sno": return sno.get(r.urlKey) ?? null;
         case "url": return r.urlKey;
+        case "type": return typeOf(r);
         case "cluster": return r.clusterName?.toLowerCase() ?? null;
         case "keyword": return r.keyword?.toLowerCase() ?? null;
         case "volume": return r.ahrefsVolume;
@@ -86,7 +89,7 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
       if (vb == null) return -1;
       return (typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb))) * mul;
     });
-  }, [data.rows, cluster, inTool, q, sort, sno, edits]);
+  }, [data.rows, cluster, inTool, postType, q, sort, sno, edits]);
 
   const onSort = (key: Key) => setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: ["clicks", "impressions", "ctr", "volume"].includes(key) ? "desc" : "asc" }));
 
@@ -120,7 +123,7 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-3">
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight">Blog rankings</h1>
-          <p className="text-sm text-muted-foreground">How each of our {data.rows.length} live blogs is doing on Google, and what we plan to do with it.</p>
+          <p className="text-sm text-muted-foreground">How each of our {data.rows.length} live blogs and guides is doing on Google, and what we plan to do with it.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-[11px] font-medium text-muted-foreground" title="Search Console runs about 2-3 days behind, so the last days of the range may be empty.">
@@ -134,6 +137,11 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
           {(data.range.start !== defaultRange.start || data.range.end !== defaultRange.end) && (
             <button type="button" onClick={() => setRange(defaultRange.start, defaultRange.end)} className="mb-2 text-[12px] font-medium text-[#5B45E0] hover:underline dark:text-[#7B62FF]">Last 3 months</button>
           )}
+          <select value={postType} onChange={(e) => setPostType(e.target.value as "" | "blog" | "guide")} aria-label="Filter by post type" className="h-9 rounded-md border border-border bg-background px-2 text-[13px]">
+            <option value="">Post type: All</option>
+            <option value="blog">Blogs</option>
+            <option value="guide">Guides</option>
+          </select>
           <select value={cluster} onChange={(e) => setCluster(e.target.value)} aria-label="Filter by cluster" className="h-9 w-[180px] rounded-md border border-border bg-background px-2 text-[13px]">
             <option value="">All clusters</option>
             {clusters.map((c) => <option key={c} value={c}>{c}</option>)}
@@ -162,11 +170,12 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
       )}
 
       <div className={cn("overflow-auto rounded-xl border border-border", loading && "opacity-60")} style={{ maxHeight: "calc(100vh - 190px)" }}>
-        <table className="w-full min-w-[1900px] border-separate border-spacing-0 text-[12.5px]">
+        <table className="w-full min-w-[1990px] border-separate border-spacing-0 text-[12.5px]">
           <thead>
             <tr>
               {th("sno", "Sno.", { w: "w-14 min-w-14", pin: PIN_SNO })}
               {th("url", "Blog URL", { w: "w-[300px] min-w-[300px]", pin: PIN_URL })}
+              {th("type", "Post type", { w: "w-[90px]" })}
               {th("cluster", "Cluster Name", { w: "w-[170px]" })}
               {th("keyword", "Blog keyword", { w: "w-[190px]" })}
               {th("volume", "Ahrefs Volume", { right: true, w: "w-[110px]" })}
@@ -185,7 +194,7 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
           </thead>
           <tbody>
             {shown.length === 0 && (
-              <tr><td colSpan={16} className="px-3 py-10 text-center text-sm text-muted-foreground">No blogs match these filters.</td></tr>
+              <tr><td colSpan={17} className="px-3 py-10 text-center text-sm text-muted-foreground">No blogs or guides match these filters.</td></tr>
             )}
             {shown.map((r) => {
               const t = tracking(r);
@@ -197,6 +206,9 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
                     <a href={r.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-start gap-1 text-[#5B45E0] [overflow-wrap:anywhere] hover:underline dark:text-[#7B62FF]">
                       {r.urlKey}<ExternalLink className="mt-0.5 size-3 shrink-0" />
                     </a>
+                  </td>
+                  <td className="px-2.5 py-2">
+                    <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-semibold", typeOf(r) === "guide" ? "bg-info-500/15 text-info-700 dark:text-info-300" : "bg-[#5B45E0]/10 text-[#5B45E0] dark:text-[#9C88FF]")}>{typeOf(r) === "guide" ? "Guide" : "Blog"}</span>
                   </td>
                   <td className="px-2.5 py-2 text-foreground">
                     {r.clusterId ? <a href={`/dashboard/blog-clusters/${r.clusterId}`} className="hover:underline">{r.clusterName}</a> : <Dash />}
@@ -248,6 +260,9 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
 const PIN_SNO = "sticky left-0";
 const PIN_URL = "sticky left-14 shadow-[inset_-1px_0_0_var(--border),8px_0_10px_-8px_rgb(0_0_0/0.18)]";
 const PIN_CELL = "z-20 bg-background group-hover/row:bg-[color-mix(in_oklab,var(--muted)_30%,var(--background))]";
+
+/** BC-17: a /guides/ page is a guide; everything else here is a blog. */
+const typeOf = (r: BlogRankingRow): "blog" | "guide" => (r.urlKey.startsWith("/guides/") ? "guide" : "blog");
 
 const cellInput = (empty: boolean) =>
   cn("h-8 w-full rounded-md border border-transparent bg-transparent px-1.5 text-[12.5px] outline-none hover:border-border focus:border-primary/40 focus:bg-background disabled:cursor-not-allowed disabled:hover:border-transparent", empty && "text-muted-foreground");
