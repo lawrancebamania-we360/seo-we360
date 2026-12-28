@@ -1,5 +1,5 @@
 // BC-13 / BC-14: Blog Clusters -> Rankings. One row per live blog on the site
-// (every /blog/ and /guides/ page in the latest sitemap), joined to its Blog
+// (every /blog/ and /guides/ page in the live sitemap), joined to its Blog
 // Clusters post (cluster, primary keyword, Ahrefs volume), its Search Console
 // numbers for the chosen dates, its Google position for its own keyword, and
 // the team's editable decisions (blog_tracking). Server only.
@@ -55,6 +55,32 @@ export function blogUrlKey(url: string): string {
 }
 
 const BLOG_PATH = /^\/(blog|guides)\/[^/]+$/;
+
+/**
+ * BC-17: every URL in the site's live sitemap (follows a sitemap index). The
+ * daily snapshot (url_metrics_runs.url_list) stops at 500 URLs, which cut off
+ * most guides, so the live file is the source; null when it can't be read.
+ */
+async function liveSitemapUrls(domain: string | null): Promise<string[] | null> {
+  if (!domain) return null;
+  const host = domain.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  const base = `https://${host.startsWith("www.") ? host : `www.${host}`}`;
+  const read = async (url: string, depth: number): Promise<string[]> => {
+    const res = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (compatible; we360-seo-dashboard)" }, signal: AbortSignal.timeout(10_000), next: { revalidate: 3600 } });
+    if (!res.ok) return [];
+    const xml = await res.text();
+    const locs = [...xml.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/g)].map((m) => m[1]);
+    if (!xml.includes("<sitemapindex") || depth > 1) return locs;
+    return (await Promise.all(locs.map((l) => read(l, depth + 1).catch(() => [] as string[])))).flat();
+  };
+  for (const path of ["/sitemap-index.xml", "/sitemap.xml", "/sitemap_index.xml"]) {
+    try {
+      const urls = await read(`${base}${path}`, 0);
+      if (urls.length >= 50) return urls; // a near-empty file means a broken fetch, not a tiny site
+    } catch { /* try the next name */ }
+  }
+  return null;
+}
 const EMPTY: BlogTracking = { updatedStatus: null, action: null, reason: null, mergeTo: null, priority: null };
 
 export async function getBlogRankings(projectId: string, range: { start: string; end: string }): Promise<BlogRankingsResult> {
@@ -62,10 +88,13 @@ export async function getBlogRankings(projectId: string, range: { start: string;
 
   const [{ data: run }, { data: project }] = await Promise.all([
     supabase.from("url_metrics_runs").select("url_list").eq("project_id", projectId).order("run_date", { ascending: false }).limit(1).maybeSingle(),
-    supabase.from("projects").select("gsc_property_url").eq("id", projectId).maybeSingle(),
+    supabase.from("projects").select("gsc_property_url, domain").eq("id", projectId).maybeSingle(),
   ]);
-  const sitemap = ((run as { url_list: string[] | null } | null)?.url_list ?? []);
-  const sitemapIndex = buildSitemapIndex(sitemap);
+  const snapshot = ((run as { url_list: string[] | null } | null)?.url_list ?? []);
+  const liveUrls = await liveSitemapUrls((project as { domain: string | null } | null)?.domain ?? null);
+  const sitemap = liveUrls ?? snapshot;
+  // Posts are matched against both lists, so a page missing from one is still found.
+  const sitemapIndex = buildSitemapIndex([...sitemap, ...snapshot]);
 
   // Live blogs: one row per /blog/<slug> or /guides/<slug> page in the sitemap.
   const byKey = new Map<string, BlogRankingRow>();
