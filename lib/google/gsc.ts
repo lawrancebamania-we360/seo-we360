@@ -528,3 +528,62 @@ export async function getGscQueryPageRowsMatching(
   }));
   return { rows: [...pageRows.values()], totals: [...totals.values()] };
 }
+
+// ---- BC-13: Blog Clusters -> Rankings ---------------------------------------
+
+export interface GscPageTotal { url: string; clicks: number; impressions: number; ctr: number; position: number }
+
+/** Clicks / impressions / CTR / average position per page for a date range, pages matching `pageRegex` (RE2). */
+export async function getGscPageTotalsForRange(siteUrl: string, range: { start: string; end: string }, pageRegex: string): Promise<GscPageTotal[]> {
+  const token = await getGoogleAccessToken(SCOPE);
+  const out: GscPageTotal[] = [];
+  const PAGE = 25000;
+  for (let startRow = 0; startRow < 100_000; startRow += PAGE) {
+    const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        startDate: range.start, endDate: range.end, dimensions: ["page"], rowLimit: PAGE, startRow,
+        dimensionFilterGroups: [{ filters: [{ dimension: "page", operator: "includingRegex", expression: pageRegex }] }],
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`GSC page totals failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    const rows = ((await res.json()) as { rows?: (GscQueryRow & { ctr: number })[] }).rows ?? [];
+    for (const r of rows) out.push({ url: r.keys[0], clicks: r.clicks, impressions: r.impressions, ctr: r.ctr, position: r.position });
+    if (rows.length < PAGE) break;
+  }
+  return out;
+}
+
+const escapeRe2 = (s: string) => s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
+
+/**
+ * Where each page ranks for each of these exact searches over a date range
+ * (query + page rows). Keywords are sent in small batches as one exact-match
+ * regex each, so ~100 keywords cost a handful of calls.
+ */
+export async function getGscKeywordPagePositions(
+  siteUrl: string, keywords: string[], range: { start: string; end: string },
+): Promise<{ query: string; page: string; position: number; clicks: number; impressions: number }[]> {
+  const token = await getGoogleAccessToken(SCOPE);
+  const unique = [...new Set(keywords.map((k) => k.trim().toLowerCase()).filter(Boolean))];
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += 25) batches.push(unique.slice(i, i + 25));
+  const out: { query: string; page: string; position: number; clicks: number; impressions: number }[] = [];
+  await Promise.all(batches.map(async (batch) => {
+    const res = await fetch(`https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({
+        startDate: range.start, endDate: range.end, dimensions: ["query", "page"], rowLimit: 25000,
+        dimensionFilterGroups: [{ filters: [{ dimension: "query", operator: "includingRegex", expression: `^(${batch.map(escapeRe2).join("|")})$` }] }],
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`GSC keyword positions failed (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    const rows = ((await res.json()) as { rows?: GscQueryRow[] }).rows ?? [];
+    for (const r of rows) out.push({ query: r.keys[0], page: r.keys[1], position: r.position, clicks: r.clicks, impressions: r.impressions });
+  }));
+  return out;
+}
