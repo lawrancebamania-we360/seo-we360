@@ -109,3 +109,24 @@ export function formatCsv(): string {
   cols.splice(at, 0, ...pairs);
   return cols.map((c) => (/[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c)).join(",") + "\n";
 }
+
+/**
+ * BC-8: planning-sheet columns the dashboard doesn't use but expects to see
+ * (row numbers, notes, difficulty, owner...). They're ignored quietly instead
+ * of being flagged as "not recognised".
+ */
+const KNOWN_EXTRAS = new Set([
+  "#", "no", "no.", "s.no", "s. no", "sr no", "sr. no", "sl no", "remarks", "notes", "note", "comments", "kd",
+  "keyword difficulty", "difficulty", "global vol/mo", "global volume", "global vol", "doc", "docs", "document",
+  "owner", "writer", "assignee", "assigned to", "status", "priority", "date", "due date", "interlinks to count",
+  "interlinks from count", "interlinks to (anchor keyword -> url)", "interlinks from (anchor keyword <- url)",
+]);
+
+export function isKnownExtra(raw: string): boolean {
+  return KNOWN_EXTRAS.has(normalizeColumn(raw));
+}
+
+/** Columns that are neither recognised nor a known extra - the ones a person should look at. */
+export function unrecognisedColumns(headers: string[]): number[] {
+  return headers.flatMap((h, i) => (h.trim() && !matchColumn(h) && !isKnownExtra(h) ? [i] : []));
+}
