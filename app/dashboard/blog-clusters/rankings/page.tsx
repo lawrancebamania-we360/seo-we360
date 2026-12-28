@@ -2,7 +2,6 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { requireSection } from "@/lib/auth/get-user";
 import { getBlogRankings } from "@/lib/data/blog-rankings";
-import { PageHeader } from "@/components/dashboard/page-header";
 import { EmptyProjectState } from "@/components/dashboard/empty-project";
 import { BlogRankingsTable } from "@/components/sections/blog-clusters/blog-rankings-table";
 
@@ -34,14 +33,10 @@ export default async function BlogRankingsPage({ searchParams }: { searchParams:
   const data = await getBlogRankings(ctx.activeProject.id, { start, end });
 
   return (
-    <div className="flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-10 space-y-5 max-w-[1900px] w-full mx-auto">
+    <div className="flex-1 px-4 py-4 sm:px-6 lg:px-8 space-y-3 max-w-[2200px] w-full mx-auto">
       <Link href="/dashboard/blog-clusters" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-3.5" /> Blog Clusters
       </Link>
-      <PageHeader
-        title="Blog rankings"
-        description={`Every live blog and guide on the site (${data.rows.length}), with its Search Console numbers for the dates you pick. Click a column to sort. The last five columns are the team's notes and can be edited.`}
-      />
       <BlogRankingsTable data={data} projectId={ctx.activeProject.id} defaultRange={def} />
     </div>
   );

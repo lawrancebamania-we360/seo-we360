@@ -116,21 +116,25 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="text-[11px] font-medium text-muted-foreground">
-          Start date
-          <Input type="date" value={data.range.start} max={data.range.end} onChange={(e) => setRange(e.target.value, data.range.end)} className="mt-1 h-9 w-[160px] text-[13px]" />
-        </label>
-        <label className="text-[11px] font-medium text-muted-foreground">
-          End date
-          <Input type="date" value={data.range.end} min={data.range.start} onChange={(e) => setRange(data.range.start, e.target.value)} className="mt-1 h-9 w-[160px] text-[13px]" />
-        </label>
-        {(data.range.start !== defaultRange.start || data.range.end !== defaultRange.end) && (
-          <button type="button" onClick={() => setRange(defaultRange.start, defaultRange.end)} className="mb-2 text-[12px] font-medium text-[#5B45E0] hover:underline dark:text-[#7B62FF]">Last 3 months</button>
-        )}
-        {loading && <span className="mb-2 inline-flex items-center gap-1 text-[12px] text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading Search Console...</span>}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <select value={cluster} onChange={(e) => setCluster(e.target.value)} aria-label="Filter by cluster" className="h-9 rounded-md border border-border bg-background px-2 text-[13px]">
+      {/* BC-15: title on the left, every filter beside it - the table gets the rest of the screen. */}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-3">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight">Blog rankings</h1>
+          <p className="text-sm text-muted-foreground">How each of our {data.rows.length} live blogs is doing on Google, and what we plan to do with it.</p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className="text-[11px] font-medium text-muted-foreground" title="Search Console runs about 2-3 days behind, so the last days of the range may be empty.">
+            Start date
+            <Input type="date" value={data.range.start} max={data.range.end} onChange={(e) => setRange(e.target.value, data.range.end)} className="mt-1 h-9 w-[150px] text-[13px]" />
+          </label>
+          <label className="text-[11px] font-medium text-muted-foreground" title="Search Console runs about 2-3 days behind, so the last days of the range may be empty.">
+            End date
+            <Input type="date" value={data.range.end} min={data.range.start} onChange={(e) => setRange(data.range.start, e.target.value)} className="mt-1 h-9 w-[150px] text-[13px]" />
+          </label>
+          {(data.range.start !== defaultRange.start || data.range.end !== defaultRange.end) && (
+            <button type="button" onClick={() => setRange(defaultRange.start, defaultRange.end)} className="mb-2 text-[12px] font-medium text-[#5B45E0] hover:underline dark:text-[#7B62FF]">Last 3 months</button>
+          )}
+          <select value={cluster} onChange={(e) => setCluster(e.target.value)} aria-label="Filter by cluster" className="h-9 w-[180px] rounded-md border border-border bg-background px-2 text-[13px]">
             <option value="">All clusters</option>
             {clusters.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
@@ -139,14 +143,13 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
             <option value="yes">In our SEO tool: Yes</option>
             <option value="no">In our SEO tool: No</option>
           </select>
-          <SearchBox value={q} onChange={setQ} placeholder="Search URL, keyword, cluster..." className="w-full sm:w-64" />
+          <SearchBox value={q} onChange={setQ} placeholder="Search URL, keyword, cluster..." className="w-full sm:w-56" />
+          <span className="mb-2 text-[12px] text-muted-foreground">
+            {loading ? <span className="inline-flex items-center gap-1"><Loader2 className="size-3.5 animate-spin" /> Loading...</span> : <><b className="text-foreground">{shown.length}</b> of {data.rows.length}</>}
+          </span>
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-muted-foreground">
-        <span><b className="text-foreground">{shown.length}</b> of {data.rows.length} blogs</span>
-        <span>Search Console runs about 2-3 days behind, so the last days of the range may be empty.</span>
-      </div>
       {!data.gscOk && (
         <p className="flex items-center gap-1.5 rounded-md border border-warning-300 bg-warning-50 px-3 py-2 text-[12.5px] text-warning-800 dark:border-warning-500/40 dark:bg-warning-500/10 dark:text-warning-300">
           <AlertTriangle className="size-3.5 shrink-0" /> Search Console numbers couldn&apos;t be loaded: {data.gscError ?? "unknown error"}. The rest of the table still works.
@@ -158,7 +161,7 @@ export function BlogRankingsTable({ data, projectId, defaultRange }: {
         </p>
       )}
 
-      <div className={cn("overflow-auto rounded-xl border border-border", loading && "opacity-60")} style={{ maxHeight: "calc(100vh - 260px)" }}>
+      <div className={cn("overflow-auto rounded-xl border border-border", loading && "opacity-60")} style={{ maxHeight: "calc(100vh - 190px)" }}>
         <table className="w-full min-w-[1900px] border-separate border-spacing-0 text-[12.5px]">
           <thead>
             <tr>
