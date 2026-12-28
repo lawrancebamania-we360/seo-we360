@@ -12,12 +12,14 @@
 // says, in plain words, what will happen.
 
 import { Fragment, useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
-import { buildClaudePrompt, promptRows } from "@/lib/blog-clusters/claude-prompt";
+import { buildCopyAllInfo, postQueries, type CopyRanking } from "@/lib/blog-clusters/copy-all-info";
+import { CopyAllInfoButton } from "@/components/sections/blog-clusters/copy-all-info-button";
+import type { BlogClusterItemRow } from "@/lib/data/blog-clusters";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
 import {
-  AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, CheckCheck, ChevronRight, Copy, Download, ExternalLink, Info,
+  AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, Check, CheckCheck, ChevronRight, Download, ExternalLink, Info,
   Loader2, Pencil, Plus, RefreshCw, RotateCcw, Search, SearchX, Sparkles, X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -381,11 +383,14 @@ function PageFacts({ row }: { row: ClusterGscQuery }) {
 
 // --------------------------------------------------------------------- panel
 
-export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDomain = "www.we360.ai", data, posts, canManage }: {
+export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDomain = "www.we360.ai", data, posts, canManage, items = [], ranking = {} }: {
   projectId: string;
   clusterId: string;
   clusterName?: string;
   siteDomain?: string;
+  /** BC-12: the cluster's posts (full briefs) and their rankings, for Copy All Info. */
+  items?: BlogClusterItemRow[];
+  ranking?: Record<string, CopyRanking>;
   data: ClusterGscData;
   posts: Post[];
   canManage: boolean;
@@ -406,6 +411,8 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
 
   const queries = useMemo(() => data.queries.filter((x) => x.action !== "new_post"), [data.queries]);
   const postTitle = useMemo(() => new Map(posts.map((p) => [p.id, p.title])), [posts]);
+  // BC-12: the post picked in the "All posts" filter, for Copy All Info.
+  const selectedPost = postFilter && postFilter !== "hub" ? items.find((i) => i.id === postFilter) ?? null : null;
   // Title & meta are planned once per page: how many live rows share each page's title.
   const titleShare = useMemo(() => {
     const m = new Map<string, number>();
@@ -490,16 +497,6 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
     finally { setBusy(null); }
   };
 
-  const copyPrompt = async () => {
-    const rows = promptRows(shown);
-    if (!rows.length) return;
-    const text = buildClaudePrompt({ clusterName, rows, posts: posts.map((p) => ({ id: p.id, title: p.title, liveUrl: p.liveUrl ?? null })), hub: data.hub, siteDomain });
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(`Copied a Claude prompt for ${plural(rows.length, "search", "searches")}. Paste it into Claude.`);
-    } catch { toast.error("Couldn't copy - try again."); }
-  };
-
   const applyAll = async () => {
     setBusy("apply");
     try {
@@ -550,11 +547,13 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
             <Download className="size-3.5" /> Download
           </Button>
           <span className="inline-flex items-center gap-1">
-            <Button size="sm" variant="outline" className="gap-1.5" disabled={!promptRows(shown).length} onClick={copyPrompt}>
-              <Copy className="size-3.5" /> Copy for Claude{promptRows(shown).length ? ` (${promptRows(shown).length})` : ""}
-            </Button>
-            <InfoTip label="About Copy for Claude" side="bottom">
-              Copies one ready prompt for Claude with the searches in view (follows the filters; skipped and rejected rows are left out), grouped by page. Each page carries its live URL, and the prompt tells Claude to fetch and read the page before suggesting changes.
+            <CopyAllInfoButton
+              text={() => (selectedPost ? buildCopyAllInfo({ item: selectedPost, all: items, hub: data.hub, clusterName, ranking: ranking[selectedPost.id], queries: data.queries, siteDomain }) : "")}
+              disabled={!selectedPost}
+              disabledReason="Pick a post in the All posts filter first"
+            />
+            <InfoTip label="About Copy All Info" side="bottom">
+              Pick a post in the All posts filter, then this copies everything about it for Claude: its brief, keywords and Ahrefs volumes, interlinks and link text, its Google numbers, and every Search Console suggestion for it{selectedPost ? ` (${postQueries(selectedPost, data.queries).length} here)` : ""} with Google&apos;s top 3, why they rank and People also ask. Claude is told to read the live page first, return the full updated post, and list what&apos;s new at the end.
             </InfoTip>
           </span>
           {canManage && (
@@ -937,23 +936,6 @@ function EmptyState({ icon: Icon, title, body, action }: { icon: typeof Search; 
       <p className="text-[12px] text-muted-foreground">{body}</p>
       {action}
     </div>
-  );
-}
-
-function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setDone(true);
-      toast.success("Copied.");
-      setTimeout(() => setDone(false), 1500);
-    } catch { toast.error("Couldn't copy - select the text instead."); }
-  };
-  return (
-    <Button type="button" size="xs" variant="outline" className="shrink-0 gap-1" onClick={copy} aria-label={`${label}: ${text.slice(0, 60)}`}>
-      {done ? <Check /> : <Copy />} {done ? "Copied" : label}
-    </Button>
   );
 }
 
@@ -1466,7 +1448,6 @@ function DraftText({ text, children }: { text: string | null | undefined; childr
   return (
     <div className="flex items-start justify-between gap-3 rounded-md border border-border bg-muted/20 px-3 py-2">
       <div className="min-w-0 break-words text-[13px] leading-relaxed text-foreground">{children ?? text}</div>
-      <CopyButton text={text} />
     </div>
   );
 }
@@ -1519,7 +1500,6 @@ function DraftStep({ n, option, row, sharedTitle }: { n: number; option: QueryUs
           row.anchors.length ? (
             <div className="flex flex-wrap items-center gap-1.5">
               {row.anchors.map((a) => <span key={a} className="rounded-md border border-border bg-muted/20 px-2 py-1 text-[12.5px] text-foreground">{a}</span>)}
-              <CopyButton text={row.anchors.join("\n")} label="Copy all" />
             </div>
           ) : <p className="text-[12px] text-muted-foreground">Links can use the search term itself. Add other wordings with Edit.</p>
         )}

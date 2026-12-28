@@ -5,16 +5,12 @@
 // keywords, SERP verdict, interlinks, meta, slug, CTA) in a drawer rather
 // than cramming ~15 columns into the table itself.
 //
-// Ticket 11: both the table (all rows) and the drawer (one row) can copy
-// their full detail as a clean, LLM-ready text block - so a writer can hand
-// the whole cluster (or just one brief) to their AI tool of choice without
-// clicking into every row to piece the fields together by hand.
+// BC-12: each post has one "Copy All Info" button (row + drawer) that copies
+// everything about it as a Claude-ready block (lib/blog-clusters/copy-all-info).
 
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
-import { Copy } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -27,8 +23,9 @@ import type { BlogClusterItemRow } from "@/lib/data/blog-clusters";
 import type { Member } from "@/components/sections/assignee-picker";
 import { ClusterItemDetailsButton } from "@/components/sections/blog-clusters/cluster-item-details-button";
 import { BulkPasteDetailsButton } from "@/components/sections/blog-clusters/bulk-paste-details-button";
-import { reservedAnchors } from "@/lib/blog-clusters/query-match";
-import { QUERY_USAGE_LABEL, USE_OPTION_LABEL, type PostGscQuery, type QueryUseOption } from "@/lib/types/cluster-gsc";
+import { QUERY_USAGE_LABEL, USE_OPTION_LABEL, type ClusterGscQuery, type PostGscQuery, type QueryUseOption } from "@/lib/types/cluster-gsc";
+import { buildCopyAllInfo } from "@/lib/blog-clusters/copy-all-info";
+import { CopyAllInfoButton } from "@/components/sections/blog-clusters/copy-all-info-button";
 import { usagesFromLegacy } from "@/lib/blog-clusters/query-insights";
 
 /** The options chosen for a query (new multi-select), falling back to the legacy single usage. */
@@ -36,48 +33,8 @@ function queryOptions(q: PostGscQuery): QueryUseOption[] {
   return q.usages?.length ? q.usages : usagesFromLegacy(q.usage);
 }
 
-/** Copy-ready wording for each chosen option. */
-function draftLines(q: PostGscQuery): string[] {
-  const d = q.drafts;
-  if (!d) return [];
-  const out: string[] = [];
-  const opts = queryOptions(q);
-  if (opts.includes("title_meta") && d.title) out.push(`    SEO title (${d.title.length}/60): ${d.title}`);
-  if (opts.includes("title_meta") && d.meta) out.push(`    Meta description (${d.meta.length}/120): ${d.meta}`);
-  if (opts.includes("h2") && d.h2) out.push(`    H2: ${d.h2}`);
-  if (opts.includes("faq") && d.faqQuestion) out.push(`    FAQ Q: ${d.faqQuestion}`);
-  if (opts.includes("faq") && d.faqAnswer) out.push(`    FAQ A: ${d.faqAnswer}`);
-  if (opts.includes("paragraph") && d.paragraph) out.push(`    Paragraph: ${d.paragraph}`);
-  if (opts.includes("template") && d.template) out.push(`    Template / tool: ${d.template}`);
-  return out;
-}
-
-/** The cluster's hub page, for anchor instructions in Copy details. */
+/** The cluster's hub page, for anchor instructions in Copy All Info. */
 export interface CopyHub { slug: string | null; keyword: string | null; title: string }
-
-function anchorLines(it: BlogClusterItemRow, all: BlogClusterItemRow[], hub: CopyHub | null): string[] {
-  const lines: string[] = [];
-  if (it.gscQueries.length) {
-    lines.push("Search Console queries to cover (people already search these):");
-    for (const q of it.gscQueries) {
-      const opts = queryOptions(q).map((o) => USE_OPTION_LABEL[o]).join(", ") || QUERY_USAGE_LABEL[q.usage];
-      lines.push(`- ${q.query} - ${opts}${q.impressions ? ` (${q.impressions.toLocaleString()} impressions, pos ${q.position.toFixed(1)})` : ""}`);
-      lines.push(...draftLines(q));
-    }
-    lines.push("Work each one in naturally; never repeat a query just to increase keyword density.", "");
-  }
-  const plan = it.anchorPlan;
-  if (plan.toHub || plan.fromHub || plan.variants?.length) {
-    lines.push("Internal linking plan:");
-    if (plan.toHub && hub) lines.push(`- Link from this post to the hub page (${hub.slug || hub.title}) using the anchor: "${plan.toHub.text}"`);
-    if (plan.fromHub) lines.push(`- The hub page links to this post with: "${plan.fromHub.text}"`);
-    if (plan.variants?.length) lines.push(`- Anchor variants other posts may use to link here: ${plan.variants.map((v) => `"${v}"`).join(", ")}`);
-    const reserved = reservedAnchors(it.id, all.map((p) => ({ id: p.id, primary: p.targetKeyword, variants: p.anchorPlan.variants ?? [] })));
-    if (reserved.length) lines.push(`- Do NOT use these as anchor text for links to this post (they're reserved for other posts): ${reserved.slice(0, 20).join(", ")}`);
-    lines.push("- Keep links natural - don't force every anchor in.", "");
-  }
-  return lines;
-}
 
 const KIND_ORDER: ContentKind[] = ["blog", "guide", "listicle", "pillar", "other"];
 
@@ -87,53 +44,6 @@ const FUNNEL_TONE: Record<string, string> = {
   bofu: "border-success-300 text-success-700",
 };
 
-function formatItemForCopy(it: BlogClusterItemRow, all: BlogClusterItemRow[] = [], hub: CopyHub | null = null): string {
-  const lines: string[] = [`## ${it.title}`, ""];
-  const meta = [
-    it.category && `Category: ${it.category}`,
-    it.funnelStage && `Funnel stage: ${it.funnelStage}`,
-    it.contentType && `Content type: ${it.contentType}`,
-  ].filter(Boolean);
-  if (meta.length) lines.push(meta.join(" | "), "");
-
-  if (it.targetKeyword) {
-    lines.push(`Primary keyword: ${it.targetKeyword}${it.volMo != null ? ` (${it.volMo.toLocaleString()}/mo)` : ""}`);
-  }
-  if (it.supportingKeywords.length) {
-    lines.push(`Supporting keywords: ${it.supportingKeywords.map((k) => k.volume != null ? `${k.keyword} (${k.volume.toLocaleString()}/mo)` : k.keyword).join(", ")}`);
-  }
-  if (it.serpVerdict) lines.push(`SERP verdict: ${it.serpVerdict}`);
-  lines.push("");
-
-  if (it.outline.length) {
-    lines.push("H2 candidates:", ...it.outline.map((h) => `- ${h}`), "");
-  }
-  if (it.faqCandidates.length) {
-    lines.push("FAQ candidates:", ...it.faqCandidates.map((q) => `- ${q}`), "");
-  }
-  lines.push(...anchorLines(it, all, hub));
-  if (it.interlinksTo.length) lines.push(`Interlinks to: ${it.interlinksTo.join(", ")}`);
-  if (it.interlinksFrom.length) lines.push(`Interlinks from: ${it.interlinksFrom.join(", ")}`);
-  if (it.metaDescription) lines.push(`Meta description: ${it.metaDescription}`);
-  if (it.urlSlug) lines.push(`URL slug: ${it.urlSlug}`);
-  if (it.primaryCta) lines.push(`Primary CTA: ${it.primaryCta}`);
-
-  return lines.join("\n").trim();
-}
-
-function formatClusterForCopy(clusterName: string, items: BlogClusterItemRow[], all: BlogClusterItemRow[], hub: CopyHub | null): string {
-  return [`# ${clusterName} — ${items.length} planned post${items.length === 1 ? "" : "s"}`, "", ...items.map((it) => formatItemForCopy(it, all, hub))].join("\n\n---\n\n");
-}
-
-async function copyText(text: string, successMessage: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast.success(successMessage);
-  } catch {
-    toast.error("Couldn't copy - select the text and copy manually.");
-  }
-}
-
 /** TT-24: a post's Google + AI ranking this month. */
 export interface PostRankingCell {
   status: "ranking" | "moving" | "not_yet" | "not_live";
@@ -141,7 +51,7 @@ export interface PostRankingCell {
   bestQuery: { query: string; position: number } | null;
 }
 
-export function BlogClusterTable({ clusterName, clusterId, hub = null, items, projectId, members, canManage, siteDomain, ranking = {} }: {
+export function BlogClusterTable({ clusterName, clusterId, hub = null, items, projectId, members, canManage, siteDomain, ranking = {}, gscQueries = [] }: {
   clusterName: string;
   clusterId: string;
   hub?: CopyHub | null;
@@ -151,7 +61,10 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
   canManage: boolean;
   siteDomain: string;
   ranking?: Record<string, PostRankingCell>;
+  /** BC-12: the cluster's Search Console suggestions, for Copy All Info. */
+  gscQueries?: ClusterGscQuery[];
 }) {
+  const copyAll = (it: BlogClusterItemRow) => buildCopyAllInfo({ item: it, all: items, hub, clusterName, ranking: ranking[it.id], queries: gscQueries, siteDomain });
   const [openItemId, setOpenItemId] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState<ContentKind | "all">("all");
   const [q, setQ] = useState("");
@@ -165,7 +78,12 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
     const set = new Set(items.map((i) => i.kind));
     return KIND_ORDER.filter((k) => set.has(k));
   }, [items]);
-  const shown = items.filter((i) => (kindFilter === "all" || i.kind === kindFilter) && matchesQuery(q, i.title, i.targetKeyword, i.urlSlug, i.contentType, i.assigneeName));
+  // BC-11: sort by any column; empty values always go last. Each post keeps its # (serial).
+  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" } | null>(null);
+  const onSort = (key: SortKey) => setSort((s) => (s?.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
+  const filtered = items.filter((i) => (kindFilter === "all" || i.kind === kindFilter) && matchesQuery(q, i.title, i.targetKeyword, i.urlSlug, i.contentType, i.assigneeName));
+  const serialOf = new Map(items.map((it, i) => [it.id, i + 1]));
+  const shown = sort ? sortRows(filtered, sort, serialOf, ranking) : filtered;
 
   const toggleOne = (id: string) => setSelected((prev) => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const allShownSelected = shown.length > 0 && shown.every((i) => selected.has(i.id));
@@ -177,7 +95,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
   });
   const selectedIds = [...selected];
   // BC-2: a post keeps its cluster number when the list is filtered or searched.
-  const serial = useMemo(() => new Map(items.map((it, i) => [it.id, i + 1])), [items]);
+  const serial = serialOf;
 
   if (!items.length) {
     return <p className="text-sm text-muted-foreground">No rows in this cluster yet.</p>;
@@ -198,15 +116,6 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
         ) : <div />}
         <div className="flex items-center gap-2">
           <SearchBox value={q} onChange={setQ} placeholder="Search posts..." className="w-full sm:w-64" />
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1.5 shrink-0"
-            onClick={() => copyText(formatClusterForCopy(clusterName, shown, items, hub), `Copied ${shown.length} brief${shown.length === 1 ? "" : "s"} - paste into any LLM to draft them.`)}
-          >
-            <Copy className="size-3.5" /> Copy details
-          </Button>
           {canManage && <BulkPasteDetailsButton projectId={projectId} clusterId={clusterId} />}
         </div>
       </div>
@@ -222,15 +131,15 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
           <thead>
             <tr className="border-b border-border bg-muted/40 text-left text-[11px] uppercase tracking-wider text-muted-foreground">
               <th className="w-8 px-3 py-2.5"><Checkbox checked={allShownSelected} onCheckedChange={toggleAll} aria-label="Select all shown" /></th>
-              <th className="w-10 px-2 py-2.5 text-right font-semibold">#</th>
-              <th className="px-3 py-2.5 font-semibold">Title</th>
-              <th className="px-3 py-2.5 font-semibold">Type</th>
-              <th className="px-3 py-2.5 font-semibold">Status</th>
-              <th className="px-3 py-2.5 font-semibold" title="Google + AI search this month: Ranking = Google top 10 or AI visits; Moving = up 3+ places">Ranking</th>
-              <th className="px-3 py-2.5 font-semibold">Funnel</th>
-              <th className="px-3 py-2.5 font-semibold">Primary keyword</th>
-              <th className="px-3 py-2.5 font-semibold text-right">Vol/mo</th>
-              {canManage && <th className="px-3 py-2.5 font-semibold text-right">Assignee</th>}
+              <SortTh k="serial" sort={sort} onSort={onSort} className="w-12 text-right" align="right">#</SortTh>
+              <SortTh k="title" sort={sort} onSort={onSort}>Title</SortTh>
+              <SortTh k="kind" sort={sort} onSort={onSort}>Type</SortTh>
+              <SortTh k="status" sort={sort} onSort={onSort}>Status</SortTh>
+              <SortTh k="ranking" sort={sort} onSort={onSort} title="Google + AI search this month: Ranking = Google top 10 or AI visits; Moving = up 3+ places. Sorts by Google position.">Ranking</SortTh>
+              <SortTh k="funnel" sort={sort} onSort={onSort}>Funnel</SortTh>
+              <SortTh k="keyword" sort={sort} onSort={onSort}>Primary keyword</SortTh>
+              <SortTh k="vol" sort={sort} onSort={onSort} className="text-right" align="right">Vol/mo</SortTh>
+              {canManage && <SortTh k="assignee" sort={sort} onSort={onSort} className="text-right" align="right">Assignee</SortTh>}
             </tr>
           </thead>
           <tbody>
@@ -254,14 +163,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
                 <td className="max-w-[320px] px-3 py-2.5 font-medium text-foreground">
                   <div className="flex items-center gap-1.5">
                     <div className="min-w-0 flex-1 truncate" title={it.title}>{it.title}</div>
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); copyText(formatItemForCopy(it, items, hub), "Copied this brief - paste into any LLM to draft it."); }}
-                      className="shrink-0 rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-                      title="Copy this row's details"
-                    >
-                      <Copy className="size-3.5" />
-                    </button>
+                    <CopyAllInfoButton compact text={() => copyAll(it)} />
                   </div>
                 </td>
                 <td className="px-3 py-2.5" title={it.contentType ?? undefined} onClick={(e) => e.stopPropagation()}>
@@ -315,15 +217,7 @@ export function BlogClusterTable({ clusterName, clusterId, hub = null, items, pr
                   )}
                   <div className="ml-auto flex items-center gap-2">
                     {canManage && <ClusterItemDetailsButton key={openItem.id} projectId={projectId} item={openItem} />}
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5"
-                      onClick={() => copyText(formatItemForCopy(openItem, items, hub), "Copied this brief - paste into any LLM to draft it.")}
-                    >
-                      <Copy className="size-3.5" /> Copy details
-                    </Button>
+                    <CopyAllInfoButton text={() => copyAll(openItem)} />
                   </div>
                 </div>
 
@@ -464,5 +358,52 @@ function RankingCell({ r }: { r?: PostRankingCell }) {
         </span>
       )}
     </div>
+  );
+}
+
+// ---- BC-11: column sorting ---------------------------------------------------
+
+type SortKey = "serial" | "title" | "kind" | "status" | "ranking" | "funnel" | "keyword" | "vol" | "assignee";
+const STATUS_ORDER: Record<string, number> = { live: 0, published_pending: 1, ready: 2, draft: 3 };
+const FUNNEL_ORDER: Record<string, number> = { tofu: 0, mofu: 1, bofu: 2 };
+
+function sortValue(it: BlogClusterItemRow, key: SortKey, serial: Map<string, number>, ranking: Record<string, PostRankingCell>): string | number | null {
+  switch (key) {
+    case "serial": return serial.get(it.id) ?? null;
+    case "title": return it.title.toLowerCase();
+    case "kind": return it.kind;
+    case "status": return STATUS_ORDER[it.publishState] ?? 9;
+    case "ranking": return ranking[it.id]?.position ?? null;
+    case "funnel": { const f = (it.funnelStage ?? "").toLowerCase().split(/[^a-z]/)[0]; return f ? FUNNEL_ORDER[f] ?? 5 : null; }
+    case "keyword": return it.targetKeyword?.toLowerCase() || null;
+    case "vol": return it.volMo;
+    case "assignee": return it.assigneeName?.toLowerCase() || null;
+  }
+}
+
+function sortRows(rows: BlogClusterItemRow[], sort: { key: SortKey; dir: "asc" | "desc" }, serial: Map<string, number>, ranking: Record<string, PostRankingCell>): BlogClusterItemRow[] {
+  const mul = sort.dir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    const va = sortValue(a, sort.key, serial, ranking), vb = sortValue(b, sort.key, serial, ranking);
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1; // empty values always last
+    if (vb == null) return -1;
+    return (typeof va === "number" && typeof vb === "number" ? va - vb : String(va).localeCompare(String(vb))) * mul;
+  });
+}
+
+function SortTh({ k, sort, onSort, children, className, align, title }: {
+  k: SortKey; sort: { key: SortKey; dir: "asc" | "desc" } | null; onSort: (k: SortKey) => void;
+  children: React.ReactNode; className?: string; align?: "right"; title?: string;
+}) {
+  const active = sort?.key === k;
+  const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th className={cn("px-3 py-2.5 font-semibold", className)} title={title} aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}>
+      <button type="button" onClick={() => onSort(k)}
+        className={cn("inline-flex items-center gap-1 uppercase tracking-wider hover:text-foreground", align === "right" && "flex-row-reverse", active && "text-foreground")}>
+        {children}<Icon className={cn("size-3", !active && "opacity-40")} />
+      </button>
+    </th>
   );
 }

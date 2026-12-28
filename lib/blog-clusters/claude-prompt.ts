@@ -52,7 +52,7 @@ function pageOf(r: ClusterGscQuery, posts: Map<string, PromptPost>, hub: Cluster
   return { key: `post:${r.itemId ?? "none"}`, name: post?.title ?? "Unassigned post", url, kind: "Post in this cluster" };
 }
 
-function rowLines(r: ClusterGscQuery): string[] {
+export function rowLines(r: ClusterGscQuery): string[] {
   const rank = r.rankingPagePosition ?? Math.round(r.position * 10) / 10;
   const out = [
     `- "${r.query}": ${NUM.format(r.impressions)} impressions, ${NUM.format(r.clicks)} clicks, avg position ${rank} (${DIAGNOSIS_LABEL[r.diagnosis]})`,
@@ -71,7 +71,17 @@ function rowLines(r: ClusterGscQuery): string[] {
     if (d.whyTheyRank) out.push(`  Why the top results rank: ${d.whyTheyRank}`);
   }
   if (opts.includes("link_text") && r.anchors.length) out.push(`  Link text to use: ${r.anchors.map((a) => `"${a}"`).join(", ")}`);
-  if (r.serp?.paa.length) out.push(`  People also ask: ${r.serp.paa.slice(0, 4).join(" | ")}`);
+  // Google's top 3 (US, mobile) as last checked - the pages to beat.
+  if (r.serp?.top.length) {
+    out.push(`  Google's top 3 (US, mobile)${r.serp.ourPosition != null ? `, we rank #${r.serp.ourPosition}` : ", we're not in the top 10"}:`);
+    for (const t of r.serp.top.slice(0, 3)) {
+      const s = t.scan;
+      const facts = s ? ` (${NUM.format(s.wordCount)} words, ${s.headings.filter((h) => h.level === 2).length} H2s, template ${s.hasTemplate ? "yes" : "no"})` : "";
+      out.push(`    ${t.position}. ${t.title} - ${t.url}${facts}`);
+      if (t.description) out.push(`       ${t.description}`);
+    }
+  }
+  if (r.serp?.paa.length) out.push(`  People also ask: ${r.serp.paa.join(" | ")}`);
   return out;
 }
 
