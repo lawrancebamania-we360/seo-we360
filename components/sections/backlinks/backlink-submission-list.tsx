@@ -11,6 +11,7 @@ import { ExternalLink } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { toExternalUrl } from "@/lib/url";
 import { BacklinkSubmissionActions } from "@/components/sections/backlinks/backlink-submission-actions";
+import { SubmissionDuplicatePill } from "@/components/sections/backlinks/submission-duplicate";
 import type { BacklinkSubmissionRow } from "@/lib/data/backlinks";
 import type { Member } from "@/components/sections/assignee-picker";
 
@@ -64,6 +65,7 @@ export function BacklinkSubmissionList({ submissions, projectId, members, canMan
                   )}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  <SubmissionDuplicatePill uses={s.earlierUses} />
                   <a
                     href={toExternalUrl(s.submissionUrl)}
                     target="_blank"

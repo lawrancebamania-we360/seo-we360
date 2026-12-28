@@ -27,6 +27,8 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { hostFromUrl, cleanHost, normalizeStoredUrl, toExternalUrl, urlVariants } from "@/lib/url";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
+import { earlierSubmissions, loadSubmissionUses } from "@/lib/backlinks/submission-dups";
+import { submissionLinkKey, type SubmissionUse } from "@/lib/backlinks/submission-link";
 
 // A website taken off the list keeps its row and every submission, so the
 // find-or-create paths below must bring it back rather than insert a second
@@ -183,7 +185,7 @@ const PreviewInput = z.object({
 export interface PreviewBacklinksImportResult {
   ok: boolean;
   error?: string;
-  rows?: (ParsedRow & { tempId: string })[];
+  rows?: (ParsedRow & { tempId: string; earlierUses?: SubmissionUse[]; repeatInPaste?: boolean })[];
   skipped?: number;
 }
 
@@ -211,7 +213,17 @@ export async function previewBacklinksImport(input: z.infer<typeof PreviewInput>
     };
   }
 
-  return { ok: true, rows: rows.map((r, i) => ({ ...r, tempId: `row-${i}` })), skipped };
+  // BS-2: flag rows whose post link is already logged (any site, any date) or repeats earlier in this paste.
+  const uses = await loadSubmissionUses(supabase, project_id).catch(() => []);
+  const seen = new Set<string>();
+  const out = rows.map((r, i) => {
+    const key = submissionLinkKey(r.submission_url);
+    const earlierUses = key ? earlierSubmissions(uses, { id: "~new", key, createdAt: "9999-12-31T00:00:00Z" }) : [];
+    const repeatInPaste = !!key && seen.has(key);
+    if (key) seen.add(key);
+    return { ...r, tempId: `row-${i}`, earlierUses, repeatInPaste };
+  });
+  return { ok: true, rows: out, skipped };
 }
 
 const CommitRow = z.object({
@@ -663,4 +675,24 @@ export async function addBacklinkSubmission(input: z.infer<typeof AddSubmissionI
 
   revalidatePath("/dashboard/backlinks");
   return { ok: true };
+}
+
+// ---- BS-2: has this submission post link been logged before? ---------------
+
+const SubmissionDupInput = z.object({
+  project_id: z.string().uuid(),
+  submission_url: z.string().trim().min(1).max(2000),
+});
+
+/** Warn-only check for the Add submission form: earlier submissions of the same post link, any site or date. */
+export async function checkSubmissionDuplicate(input: z.infer<typeof SubmissionDupInput>): Promise<{ ok: boolean; error?: string; matches: SubmissionUse[] }> {
+  const parsed = SubmissionDupInput.safeParse(input);
+  if (!parsed.success) return { ok: false, error: "Invalid request.", matches: [] };
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { ok: false, error: "Not authenticated.", matches: [] };
+  const key = submissionLinkKey(parsed.data.submission_url);
+  if (!key) return { ok: true, matches: [] };
+  const uses = await loadSubmissionUses(supabase, parsed.data.project_id);
+  return { ok: true, matches: earlierSubmissions(uses, { id: "~new", key, createdAt: "9999-12-31T00:00:00Z" }) };
 }

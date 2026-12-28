@@ -7,6 +7,8 @@
 // submissions - see the migration's own comment for the full reasoning).
 
 import { createClient } from "@/lib/supabase/server";
+import { earlierSubmissions, loadSubmissionUses } from "@/lib/backlinks/submission-dups";
+import { submissionLinkKey, type SubmissionUse } from "@/lib/backlinks/submission-link";
 import { isMissingColumn } from "@/lib/ai-citation/run-state";
 
 export type BacklinkRangeKey =
@@ -222,6 +224,8 @@ export interface BacklinkSubmissionRow {
   assignedTo: string | null;
   verificationStatus: string;
   verificationNote: string | null;
+  /** BS-3: earlier submissions (any site, any date) with the same post link; non-empty = duplicate. */
+  earlierUses: SubmissionUse[];
 }
 
 export interface BacklinkWebsiteDetail {
@@ -265,7 +269,7 @@ export async function getBacklinkWebsiteDetail(
   const listQuery = (bySite: boolean) => {
     let q = supabase
       .from("backlink_submissions")
-      .select("id, submission_date, submission_url, blog_post_label, blog_post_url, topic_name, assigned_to, verification_status, verification_note")
+      .select("id, submission_date, submission_url, blog_post_label, blog_post_url, topic_name, assigned_to, verification_status, verification_note, created_at")
       .eq("website_id", websiteId)
       .eq("project_id", projectId)
       .order("submission_date", { ascending: false });
@@ -279,8 +283,10 @@ export async function getBacklinkWebsiteDetail(
   const { data: subsData } = listRes;
   type Row = {
     id: string; submission_date: string; submission_url: string; blog_post_label: string; blog_post_url: string | null;
-    topic_name: string | null; assigned_to: string | null; verification_status: string; verification_note: string | null;
+    topic_name: string | null; assigned_to: string | null; verification_status: string; verification_note: string | null; created_at: string;
   };
+  // BS-3: every post link logged in this project, to mark the later repeats.
+  const uses = await loadSubmissionUses(supabase, projectId).catch(() => []);
   const submissions = ((subsData ?? []) as Row[]).map((s) => ({
     id: s.id,
     submissionDate: s.submission_date,
@@ -291,6 +297,7 @@ export async function getBacklinkWebsiteDetail(
     assignedTo: s.assigned_to,
     verificationStatus: s.verification_status,
     verificationNote: s.verification_note,
+    earlierUses: earlierSubmissions(uses, { id: s.id, key: submissionLinkKey(s.submission_url), createdAt: s.created_at }),
   }));
 
   return { id: w.id, domain: w.domain, removedAt: w.removed_at ?? null, submissions, totalSubmissions: totalSubmissions ?? 0 };

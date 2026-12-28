@@ -9,16 +9,18 @@
 // where every parsed row gets assigned to someone (individually, or select
 // several and assign them to one person at once) before anything is saved.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, Plus, ArrowLeft } from "lucide-react";
+import { Loader2, Plus, ArrowLeft, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Combobox } from "@/components/ui/combobox";
-import { addBacklinkSubmission, addBacklinkWebsite, previewBacklinksImport, commitBacklinksImport } from "@/lib/actions/backlinks";
+import { addBacklinkSubmission, addBacklinkWebsite, previewBacklinksImport, commitBacklinksImport, checkSubmissionDuplicate } from "@/lib/actions/backlinks";
+import { SubmissionDuplicateWarning } from "@/components/sections/backlinks/submission-duplicate";
+import type { SubmissionUse } from "@/lib/backlinks/submission-link";
 import type { Member } from "@/components/sections/assignee-picker";
 
 const UNASSIGNED = "__unassigned__";
@@ -26,7 +28,7 @@ const ADD_NEW = "__add_new__";
 const today = (): string => new Date().toISOString().slice(0, 10);
 
 type Website = { id: string; domain: string };
-type ParsedRow = { tempId: string; website: string; submission_date: string; submission_url: string; blog_post: string; topic_name: string };
+type ParsedRow = { tempId: string; website: string; submission_date: string; submission_url: string; blog_post: string; topic_name: string; earlierUses?: SubmissionUse[]; repeatInPaste?: boolean };
 type View = "form" | "paste" | "review";
 
 export function AddSubmissionButton({ projectId, websites, members, defaultWebsiteId, defaultSite = "we360" }: {
@@ -59,6 +61,21 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
   const [site] = useState<"we360" | "airtask">(defaultSite); // follows the page toggle (BL-5)
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // BS-2: once a post link is entered, check every earlier submission (both sites, any date). Warn only.
+  const [dup, setDup] = useState<{ link: string; matches: SubmissionUse[] } | null>(null);
+  const linkNow = link.trim();
+  useEffect(() => {
+    if (!open || !/\.[a-z]{2,}/i.test(linkNow)) return;
+    let live = true;
+    const t = setTimeout(() => {
+      checkSubmissionDuplicate({ project_id: projectId, submission_url: linkNow })
+        .then((r) => { if (live) setDup({ link: linkNow, matches: r.matches }); })
+        .catch(() => {});
+    }, 500);
+    return () => { live = false; clearTimeout(t); };
+  }, [open, linkNow, projectId]);
+  const linkMatches = dup && dup.link === linkNow ? dup.matches : [];
 
   // Bulk paste + review state
   const [pastedText, setPastedText] = useState("");
@@ -245,6 +262,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="add-submission-link">Submission link</label>
                   <Input id="add-submission-link" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://..." className="h-9" />
+                  <SubmissionDuplicateWarning uses={linkMatches} />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-medium text-muted-foreground" htmlFor="add-submission-blog">Blog post (optional)</label>
@@ -274,7 +292,7 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                 <div className="flex items-center gap-2">
                   <Button variant="outline" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
                   <Button variant="brand" onClick={submitSingle} disabled={busy || !websiteId || !link.trim()} className="gap-1.5">
-                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} Add
+                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />} {linkMatches.length ? "Add anyway" : "Add"}
                   </Button>
                 </div>
               </DialogFooter>
@@ -318,6 +336,11 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
               <DialogHeader>
                 <DialogTitle>Assign before importing</DialogTitle>
                 <DialogDescription>{rows.length} submission{rows.length === 1 ? "" : "s"} parsed - assign each one, or select several and assign them to one person at once. Nothing is saved until you confirm.</DialogDescription>
+                {rows.some((r) => r.earlierUses?.length || r.repeatInPaste) && (
+                  <p className="flex items-center gap-1.5 text-[12px] font-medium text-warning-700 dark:text-warning-300">
+                    <AlertTriangle className="size-3.5" /> {rows.filter((r) => r.earlierUses?.length || r.repeatInPaste).length} link(s) were already logged. They can still be imported and will be marked Duplicate. Hover the pill for details.
+                  </p>
+                )}
               </DialogHeader>
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2">
@@ -349,7 +372,17 @@ export function AddSubmissionButton({ projectId, websites, members, defaultWebsi
                           <td className="px-2 py-1.5"><Checkbox checked={selected.has(row.tempId)} onCheckedChange={() => toggleSelected(row.tempId)} /></td>
                           <td className="max-w-[110px] truncate px-2 py-1.5 font-medium text-foreground" title={row.website}>{row.website}</td>
                           <td className="px-2 py-1.5 text-muted-foreground">{row.submission_date}</td>
-                          <td className="max-w-[160px] truncate px-2 py-1.5 text-muted-foreground" title={row.submission_url}>{row.submission_url}</td>
+                          <td className="max-w-[180px] px-2 py-1.5 text-muted-foreground">
+                            <div className="truncate" title={row.submission_url}>{row.submission_url}</div>
+                            {(row.earlierUses?.length || row.repeatInPaste) ? (
+                              <span className="mt-0.5 inline-flex items-center gap-1 rounded-full border border-warning-300 bg-warning-50 px-1.5 py-px text-[10px] font-semibold text-warning-700 dark:border-warning-500/40 dark:bg-warning-500/15 dark:text-warning-300"
+                                title={row.earlierUses?.length
+                                  ? `Already logged: ${row.earlierUses.map((u) => `${u.submissionDate} on ${u.platform}${u.ownerName ? ` (${u.ownerName})` : ""}`).join("; ")}`
+                                  : "This link appears earlier in this paste"}>
+                                <AlertTriangle className="size-2.5" /> Duplicate
+                              </span>
+                            ) : null}
+                          </td>
                           <td className="px-2 py-1.5">
                             <Combobox
                               items={memberItems}
