@@ -28,28 +28,24 @@ export default async function BacklinkPlanPage({ params }: { params: Promise<{ i
       <Link href="/dashboard/link-building/plans" className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-3.5" /> Backlinks plans
       </Link>
-      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3 border-b border-border pb-3">
-        <div className="min-w-0 space-y-1">
-          <h1 className="text-2xl font-semibold tracking-tight">{plan.name}</h1>
-          <p className="text-sm text-muted-foreground">
-            Only backlinks pointing to{" "}
+      <PlanTable
+        plan={plan}
+        canEdit={ctx.canManageTeam}
+        members={members}
+        subtitle={
+          <>
+            Counts links to{" "}
             <a href={plan.targetUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-0.5 font-medium text-[#5B45E0] hover:underline dark:text-[#7B62FF]">{plan.targetUrl.replace(/^https?:\/\/(www\.)?/, "")}<ExternalLink className="size-3" /></a>
-            {" "}with one of these keywords as the exact link text count, from {fmt(plan.startDate)} on.
-          </p>
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-muted-foreground">
-            <span className="inline-flex items-center gap-1"><CalendarDays className="size-3.5" /> {fmt(plan.startDate)} to {fmt(plan.endDate)}</span>
-            <span>{daysLeft < 0 ? "Deadline passed" : daysLeft === 0 ? "Deadline today" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} to the deadline`}</span>
-            <span><b className="text-foreground">{plan.builtTowardPlan} of {plan.planned}</b> links built ({pct}%){plan.extra ? ` · +${plan.extra} extra` : ""}</span>
-          </p>
-        </div>
-        {ctx.canManageTeam && (
-          <div className="flex items-center gap-2">
+            {" "}with an exact keyword as link text · <CalendarDays className="inline size-3.5 align-[-2px]" /> {fmt(plan.startDate)} to {fmt(plan.endDate)} · {daysLeft < 0 ? "deadline passed" : daysLeft === 0 ? "deadline today" : `${daysLeft} day${daysLeft === 1 ? "" : "s"} left`} · <b className="text-foreground">{plan.builtTowardPlan} of {plan.planned}</b> built ({pct}%){plan.extra ? ` · +${plan.extra} extra` : ""}
+          </>
+        }
+        actions={ctx.canManageTeam ? (
+          <>
             <PlanFormDialog projectId={ctx.activeProject.id} plan={{ id: plan.id, name: plan.name, targetUrl: plan.targetUrl, startDate: plan.startDate, endDate: plan.endDate }} />
             <DeletePlanButton projectId={ctx.activeProject.id} planId={plan.id} name={plan.name} />
-          </div>
-        )}
-      </div>
-      <PlanTable plan={plan} canEdit={ctx.canManageTeam} members={members} />
+          </>
+        ) : null}
+      />
     </div>
   );
 }

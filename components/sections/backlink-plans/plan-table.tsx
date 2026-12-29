@@ -34,7 +34,13 @@ const STATUS: Record<PlanKeywordRow["status"], { label: string; cls: string }> =
   not_started: { label: "Not started", cls: "bg-muted text-muted-foreground" },
 };
 
-export function PlanTable({ plan, canEdit, members }: { plan: BacklinkPlanDetail; canEdit: boolean; members: Member[] }) {
+export function PlanTable({ plan, canEdit, members, subtitle, actions }: {
+  plan: BacklinkPlanDetail; canEdit: boolean; members: Member[];
+  /** BP-6: one line under the title (URL, dates, progress). */
+  subtitle?: React.ReactNode;
+  /** BP-6: Edit plan / Delete, shown beside the table controls. */
+  actions?: React.ReactNode;
+}) {
   const [showOwners, setShowOwners] = useState(true);
   const [editing, setEditing] = useState<PlanKeywordRow | "new" | null>(null);
   const [splitFor, setSplitFor] = useState<PlanKeywordRow | null>(null);
@@ -44,25 +50,30 @@ export function PlanTable({ plan, canEdit, members }: { plan: BacklinkPlanDetail
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3 text-[12.5px] text-muted-foreground">
-          <Legend />
+      {/* BP-6: title, one line of context and every control above the line - the table gets the rest. */}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2 border-b border-border pb-3">
+        <div className="min-w-0 space-y-1">
+          <h1 className="text-2xl font-semibold tracking-tight">{plan.name}</h1>
+          {subtitle && <p className="text-[13px] text-muted-foreground">{subtitle}</p>}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {hasOwners && (
-            <label className="inline-flex cursor-pointer items-center gap-1.5">
+            <label className="mr-1 inline-flex cursor-pointer items-center gap-1.5 text-[12.5px] text-muted-foreground">
               <input type="checkbox" checked={showOwners} onChange={(e) => setShowOwners(e.target.checked)} className="size-3.5 accent-[#5B45E0]" />
               Show each owner&apos;s share
             </label>
           )}
+          {canEdit && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditing("new")}><Plus className="size-3.5" /> Add keyword</Button>}
+          {actions}
         </div>
-        {canEdit && <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setEditing("new")}><Plus className="size-3.5" /> Add keyword</Button>}
       </div>
 
-      <div className="overflow-auto rounded-xl border border-border" style={{ maxHeight: "calc(100vh - 230px)" }}>
+      <div className="overflow-auto rounded-xl border border-border" style={{ maxHeight: "calc(100vh - 160px)" }}>
         <table className="w-full min-w-[1500px] border-separate border-spacing-0 text-[13px]">
           <thead className="sticky top-0 z-20">
             <tr>
               <th rowSpan={2} className={cn(TH, PIN, "z-30 min-w-[280px] text-left")}>Keyword (link text)</th>
-              <th rowSpan={2} className={cn(TH, "text-right")} title="How many times a month people in the US search this">Monthly searches</th>
+              <th rowSpan={2} className={cn(TH, "text-right")} title="How many times a month people in the US search this. Click a built number to see the links.">Monthly searches</th>
               <th colSpan={3} className={cn(TH, GROUP, "text-center text-foreground")}>Planned</th>
               <th colSpan={6} className={cn(TH, GROUP, "text-center text-foreground")}>Built so far</th>
               <th rowSpan={2} className={cn(TH, GROUP, "text-right")}>Still needed</th>
@@ -74,11 +85,11 @@ export function PlanTable({ plan, canEdit, members }: { plan: BacklinkPlanDetail
               <th className={cn(TH, GROUP, "text-right")} title="New articles on other sites">Guest posts</th>
               <th className={cn(TH, "text-right")} title="Our link added into an article that already exists">Links in existing articles</th>
               <th className={cn(TH, "text-right")}>Total</th>
-              <th className={cn(TH, GROUP, "text-right")}>Guest posts<br /><span className="normal-case tracking-normal">free</span></th>
+              <th className={cn(TH, GROUP, "text-right")} title="Guest post = a new article on another site">Guest posts<br /><span className="normal-case tracking-normal">free</span></th>
               <th className={cn(TH, "text-right")}>Guest posts<br /><span className="normal-case tracking-normal">paid</span></th>
-              <th className={cn(TH, "text-right")}>Existing articles<br /><span className="normal-case tracking-normal">free</span></th>
+              <th className={cn(TH, "text-right")} title="Existing article = our link added into an article that's already live">Existing articles<br /><span className="normal-case tracking-normal">free</span></th>
               <th className={cn(TH, "text-right")}>Existing articles<br /><span className="normal-case tracking-normal">paid</span></th>
-              <th className={cn(TH, "text-right")} title="Saved as just Free or Paid, so we can't tell guest post from existing article">Type not set</th>
+              <th className={cn(TH, "text-right")} title="Saved as just Free or Paid, so we can't tell guest post from existing article. Edit the backlink's link type to move it.">Type not set</th>
               <th className={cn(TH, "text-right")}>Total built</th>
             </tr>
           </thead>
@@ -112,14 +123,6 @@ export function PlanTable({ plan, canEdit, members }: { plan: BacklinkPlanDetail
       {splitFor && <SplitDialog planId={plan.id} row={splitFor} members={members} onClose={() => setSplitFor(null)} />}
       {linksFor && <LinksDialog row={linksFor} onClose={() => setLinksFor(null)} />}
     </div>
-  );
-}
-
-function Legend() {
-  return (
-    <span>
-      <b className="text-foreground">Guest post</b> = a new article on another site. <b className="text-foreground">Existing article</b> = our link added into an article that&apos;s already live. Click a built number to see the links.
-    </span>
   );
 }
 
