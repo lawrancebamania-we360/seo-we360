@@ -1,4 +1,8 @@
+import Link from "next/link";
+import { Target } from "lucide-react";
 import { getUserContext } from "@/lib/auth/get-user";
+import { buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { getBacklinkCollaborators, getEarnedBacklinks } from "@/lib/data/earned-backlinks";
 import { resolveBacklinkRange } from "@/lib/data/backlinks";
 import { getTeamMembers } from "@/lib/data/tasks";
@@ -40,6 +44,9 @@ export default async function LinkBuildingPage({
         description="Backlinks the team has actually landed via outreach and link-building - add one as you get it, or paste in a batch."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link href="/dashboard/link-building/plans" className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}>
+              <Target className="size-3.5" /> View Backlinks Plan
+            </Link>
             <CollaboratorsButton collaborators={collaborators.rows} ready={collaborators.ready} />
             {ctx.canManageTeam && <AddEarnedBacklinkButton projectId={ctx.activeProject.id} members={members} exchangeReady={exchangeReady} />}
           </div>
