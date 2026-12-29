@@ -12,9 +12,8 @@
 // says, in plain words, what will happen.
 
 import { Fragment, useCallback, useMemo, useState, useTransition, type ReactNode } from "react";
-import { buildCopyAllInfo, postQueries, type CopyRanking } from "@/lib/blog-clusters/copy-all-info";
+import { buildQueryRowInfo } from "@/lib/blog-clusters/copy-all-info";
 import { CopyAllInfoButton } from "@/components/sections/blog-clusters/copy-all-info-button";
-import type { BlogClusterItemRow } from "@/lib/data/blog-clusters";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatDistanceToNow } from "date-fns";
@@ -383,14 +382,11 @@ function PageFacts({ row }: { row: ClusterGscQuery }) {
 
 // --------------------------------------------------------------------- panel
 
-export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDomain = "www.we360.ai", data, posts, canManage, items = [], ranking = {} }: {
+export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDomain = "www.we360.ai", data, posts, canManage }: {
   projectId: string;
   clusterId: string;
   clusterName?: string;
   siteDomain?: string;
-  /** BC-12: the cluster's posts (full briefs) and their rankings, for Copy All Info. */
-  items?: BlogClusterItemRow[];
-  ranking?: Record<string, CopyRanking>;
   data: ClusterGscData;
   posts: Post[];
   canManage: boolean;
@@ -411,8 +407,6 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
 
   const queries = useMemo(() => data.queries.filter((x) => x.action !== "new_post"), [data.queries]);
   const postTitle = useMemo(() => new Map(posts.map((p) => [p.id, p.title])), [posts]);
-  // BC-12: the post picked in the "All posts" filter, for Copy All Info.
-  const selectedPost = postFilter && postFilter !== "hub" ? items.find((i) => i.id === postFilter) ?? null : null;
   // Title & meta are planned once per page: how many live rows share each page's title.
   const titleShare = useMemo(() => {
     const m = new Map<string, number>();
@@ -546,16 +540,6 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
             onClick={() => { window.location.href = `/api/blog-clusters/${clusterId}/gsc-queries/export`; }}>
             <Download className="size-3.5" /> Download
           </Button>
-          <span className="inline-flex items-center gap-1">
-            <CopyAllInfoButton
-              text={() => (selectedPost ? buildCopyAllInfo({ item: selectedPost, all: items, hub: data.hub, clusterName, ranking: ranking[selectedPost.id], queries: data.queries, siteDomain }) : "")}
-              disabled={!selectedPost}
-              disabledReason="Pick a post in the All posts filter first"
-            />
-            <InfoTip label="About Copy All Info" side="bottom">
-              Pick a post in the All posts filter, then this copies everything about it for Claude: its brief, keywords and Ahrefs volumes, interlinks and link text, its Google numbers, and every Search Console suggestion for it{selectedPost ? ` (${postQueries(selectedPost, data.queries).length} here)` : ""} with Google&apos;s top 3, why they rank and People also ask. Claude is told to read the live page first, return the full updated post, and list what&apos;s new at the end.
-            </InfoTip>
-          </span>
           {canManage && (
             <>
               <span className="inline-flex items-center gap-1">
@@ -711,7 +695,7 @@ export function ClusterGscPanel({ projectId, clusterId, clusterName = "", siteDo
               {shown.map((row) => (
                 <QueryRow key={row.id} row={row} projectId={projectId} posts={posts} postTitle={postTitle} hub={data.hub}
                   canManage={canManage} colCount={colCount} cardWidth={boxWidth} pinLeft={pinLeft} locked={bulkPending}
-                  sharedTitle={row.targetUrl ? titleShare.get(row.targetUrl) ?? 0 : 0}
+                  sharedTitle={row.targetUrl ? titleShare.get(row.targetUrl) ?? 0 : 0} clusterName={clusterName} siteDomain={siteDomain}
                   selected={selected.has(row.id)} onSelect={(on) => toggleOne(row.id, on)} />
               ))}
             </tbody>
@@ -978,7 +962,7 @@ function SerpPreview({ title, meta, url }: { title: string; meta: string; url: s
 
 // ------------------------------------------------------------------ the row
 
-function QueryRow({ row, projectId, posts, postTitle, hub, canManage, colCount, cardWidth, pinLeft, locked, selected, onSelect, sharedTitle }: {
+function QueryRow({ row, projectId, posts, postTitle, hub, canManage, colCount, cardWidth, pinLeft, locked, selected, onSelect, sharedTitle, clusterName, siteDomain }: {
   row: ClusterGscQuery;
   projectId: string;
   posts: Post[];
@@ -988,6 +972,8 @@ function QueryRow({ row, projectId, posts, postTitle, hub, canManage, colCount, 
   colCount: number;
   cardWidth: number;
   sharedTitle: number;
+  clusterName: string;
+  siteDomain: string;
   pinLeft: string;
   locked: boolean;
   selected: boolean;
@@ -1165,7 +1151,7 @@ function QueryRow({ row, projectId, posts, postTitle, hub, canManage, colCount, 
                   onCancel={() => setEditing(false)}
                   onSave={(patch) => commit(patch, () => setEditing(false))} />
               ) : (
-                <QueryCard row={row} postTitle={postTitle} hub={hub} sharedTitle={sharedTitle} />
+                <QueryCard row={row} postTitle={postTitle} hub={hub} sharedTitle={sharedTitle} clusterName={clusterName} siteDomain={siteDomain} />
               )}
             </div>
           </td>
@@ -1199,15 +1185,21 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** The open row: data, page, what's wrong, what to do (with drafts), why this page, benefit. */
-function QueryCard({ row, postTitle, hub, sharedTitle }: { row: ClusterGscQuery; postTitle: Map<string, string>; hub: Hub; sharedTitle: number }) {
+function QueryCard({ row, postTitle, hub, sharedTitle, clusterName, siteDomain }: { row: ClusterGscQuery; postTitle: Map<string, string>; hub: Hub; sharedTitle: number; clusterName: string; siteDomain: string }) {
   const info = row.rankingPageInfo;
   const post = row.itemId ? postTitle.get(row.itemId) : undefined;
   const { options, inferred } = usesOf(row);
   const h1Differs = !!info?.liveH1 && info.liveH1.trim().toLowerCase() !== pageTitleOf(row).trim().toLowerCase();
 
   return (
-    <div className="space-y-5 rounded-xl border border-border bg-background p-5 shadow-sm">
-      <div className="grid gap-5 lg:grid-cols-[1fr_1.35fr_1fr]">
+    <div className="relative space-y-5 rounded-xl border border-border bg-background p-5 shadow-sm">
+      {/* Copies everything about this one search term (this row only), ready for Claude. */}
+      <div className="absolute right-4 top-4">
+        <CopyAllInfoButton label="Copy" title="Copy everything about this search term, ready for Claude"
+          copiedText="Copied everything about this search term. Paste it into Claude."
+          text={() => buildQueryRowInfo({ row, postName: post, hubName: hubNameOf(hub), clusterName, siteDomain })} />
+      </div>
+      <div className="grid gap-5 pr-20 lg:grid-cols-[1fr_1.35fr_1fr]">
         <CardSection n={1} title="Search term">
           <p className="break-words text-[15px] font-semibold leading-snug text-foreground">{row.query}</p>
           <div className="grid grid-cols-4 gap-3">

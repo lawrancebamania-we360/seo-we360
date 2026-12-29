@@ -18,7 +18,8 @@ export function promptRows(rows: ClusterGscQuery[]): ClusterGscQuery[] {
   return rows.filter((r) => USED.has(r.action) && r.status !== "rejected");
 }
 
-function optionsOf(r: ClusterGscQuery): QueryUseOption[] {
+/** How to use the term: saved options, else legacy usage, else the rule-based guess. */
+export function optionsOf(r: ClusterGscQuery): QueryUseOption[] {
   if (r.usages.length) return r.usages;
   const legacy = usagesFromLegacy(r.usage);
   if (legacy.length) return legacy;

@@ -90,8 +90,6 @@ export default async function BlogClusterDetailPage({ params }: { params: Promis
         siteDomain={ctx.activeProject.domain}
         data={gsc}
         posts={cluster.items.map((i) => ({ id: i.id, title: i.title, liveUrl: i.liveUrl }))}
-        items={cluster.items}
-        ranking={ranking}
         canManage={ctx.canManageTeam}
       />
     </div>

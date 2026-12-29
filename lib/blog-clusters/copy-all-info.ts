@@ -4,11 +4,11 @@
 // read the live page first, return the full updated post, and list what's new
 // separately at the end. Client-safe.
 
-import { META_MAX, TITLE_MAX, USE_OPTION_LABEL, type ClusterGscQuery, type ClusterHub, type PostGscQuery } from "@/lib/types/cluster-gsc";
+import { DIAGNOSIS_EXPLAIN, DIAGNOSIS_LABEL, META_MAX, TITLE_MAX, USE_OPTION_LABEL, type ClusterGscQuery, type ClusterHub, type PostGscQuery } from "@/lib/types/cluster-gsc";
 import type { BlogClusterItemRow } from "@/lib/data/blog-clusters";
 import { reservedAnchors } from "@/lib/blog-clusters/query-match";
 import { usagesFromLegacy } from "@/lib/blog-clusters/query-insights";
-import { rowLines } from "@/lib/blog-clusters/claude-prompt";
+import { optionsOf, rowLines } from "@/lib/blog-clusters/claude-prompt";
 
 const NUM = new Intl.NumberFormat("en-US");
 
@@ -143,6 +143,142 @@ export function buildCopyAllInfo({ item, all, hub, clusterName, ranking, queries
     "2. The SEO title and meta description, if they change.",
     "3. At the very end, a separate section titled \"WHAT'S NEW\" listing every section you added or rewrote:",
     "   the heading, where it sits (after which heading), and which keyword or search it serves. List anything you removed too.",
+  );
+  return out.join("\n");
+}
+
+// GC-row copy: everything about ONE Search Console search term (one expanded
+// row of the GSC panel), ready for Claude. Scope is that single row.
+
+const ROW_ACTION: Record<ClusterGscQuery["action"], string> = {
+  unassigned: "Not decided yet",
+  assign: "Add to a post in this cluster",
+  hub: "Add to the cluster's hub page",
+  update_existing: "Improve our existing page (outside this cluster)",
+  new_post: "Write a new post",
+  ignore: "Skip (not relevant to this cluster)",
+};
+
+export function buildQueryRowInfo({ row, postName, hubName, clusterName, siteDomain }: {
+  row: ClusterGscQuery;
+  /** Title of the cluster post the term is assigned to, if any. */
+  postName?: string | null;
+  hubName: string;
+  clusterName: string;
+  siteDomain: string;
+}): string {
+  const host = siteDomain.replace(/^https?:\/\//, "").replace(/\/+$/, "") || "www.we360.ai";
+  const abs = (u: string | null | undefined) => {
+    const v = (u ?? "").trim();
+    if (!v) return null;
+    if (/^https?:\/\//i.test(v)) return v;
+    return `https://${host}/${v.replace(/^\/+/, "")}`;
+  };
+  const info = row.rankingPageInfo;
+  const ranking = abs(row.rankingPage);
+  const target = abs(row.targetUrl) ?? (row.action === "update_existing" ? ranking : null);
+  const pageName = info?.liveTitle || info?.title || ranking || "our page";
+  const rank = row.rankingPagePosition ?? Math.round(row.position * 10) / 10;
+  const opts = optionsOf(row);
+  const used = row.action === "assign" || row.action === "hub" || row.action === "update_existing";
+  const where = row.action === "assign" ? (postName ? `the post "${postName}"` : "a post in this cluster (not picked yet)")
+    : row.action === "hub" ? `the hub page "${hubName}"`
+    : row.action === "update_existing" ? `our existing page "${pageName}"`
+    : null;
+
+  const out: string[] = [
+    `You are improving one page on we360.ai for one Google search: "${row.query}" (topic cluster: ${clusterName || "not set"}).`,
+    "",
+    "BEFORE YOU WRITE",
+  ];
+  if (target) {
+    out.push(
+      `1. Fetch the page to change and read it as it is today: ${target}`,
+      "   Read the title, meta description, H1, every heading, the FAQs and the body.",
+      `2. Note what it already says about "${row.query}". Don't add what's already there.`,
+      "3. Then plan the smallest set of changes that wins this search.",
+    );
+  } else {
+    out.push("The page for this search isn't live yet, so there is nothing to fetch. Write the wording for when the post is written.");
+  }
+  out.push(
+    "",
+    "RULES",
+    "- Keep what already works. Change only what this search needs; don't rewrite the page.",
+    "- Work the search term in naturally. Never repeat it just to raise keyword density.",
+    `- SEO title: ${TITLE_MAX} characters max and keep the page's main keyword${info?.primaryKeyword ? ` (${info.primaryKeyword})` : ""}. Meta description: ${META_MAX} characters max.`,
+    "- Suggested wording below is a starting point: improve it so it fits the page's tone and structure.",
+    "",
+    "SEARCH TERM",
+    `- "${row.query}"`,
+    `- Impressions: ${NUM.format(row.impressions)} · Clicks: ${NUM.format(row.clicks)} · Click rate: ${(row.ctr * 100).toFixed(1)}% · Avg Google rank: ${row.position.toFixed(1)}`,
+    "",
+    "OUR PAGE IN GOOGLE",
+  );
+  if (ranking) {
+    out.push(`- Title: ${pageName}${!info?.liveTitle && info?.source === "url" ? " (guessed from the URL)" : ""}`);
+    out.push(`- URL: ${ranking}`);
+    out.push(`- Shows up #${rank} for this search`);
+    if (info?.liveH1) out.push(`- Heading on the page (H1): ${info.liveH1}`);
+    if (info?.clusterName) out.push(`- Cluster: ${info.clusterName}`);
+    if (info?.primaryKeyword) out.push(`- Main keyword: ${info.primaryKeyword}`);
+  } else {
+    out.push("- None of our pages shows up for this search yet.");
+  }
+
+  const scan = row.targetScan;
+  if (used && target) {
+    out.push("", "OUR PAGE NOW (the page to change, as last read)");
+    if (ranking && target !== ranking) out.push(`- Planned page: ${target}`);
+    if (scan?.ok) {
+      out.push(`- Title: ${scan.title || "(none)"}`);
+      out.push(`- Meta description: ${scan.meta || "(none)"}`);
+      if (scan.h1) out.push(`- H1: ${scan.h1}`);
+      out.push(`- ${NUM.format(scan.wordCount)} words · ${scan.headings.filter((h) => h.level === 2).length} H2s · ${scan.faqs.length} FAQs · template: ${scan.hasTemplate ? "yes" : "no"}`);
+    } else {
+      out.push(scan ? "- Couldn't read this page at the last check - fetch it yourself." : "- Not read yet - fetch it yourself.");
+    }
+  }
+
+  out.push("", "WHAT'S WRONG", `- ${DIAGNOSIS_LABEL[row.diagnosis]}: ${DIAGNOSIS_EXPLAIN[row.diagnosis]}`);
+
+  if (row.serp) {
+    out.push("", `GOOGLE'S TOP 3 (US, mobile)${row.serp.ourPosition != null ? ` - we rank #${row.serp.ourPosition}` : " - we're not in the top 10"}`);
+    for (const t of row.serp.top.slice(0, 3)) {
+      const s = t.scan;
+      out.push(`${t.position}. ${t.title} - ${t.url}${s ? ` (${NUM.format(s.wordCount)} words, ${s.headings.filter((h) => h.level === 2).length} H2s, template ${s.hasTemplate ? "yes" : "no"})` : ""}`);
+      if (t.description) out.push(`   ${t.description}`);
+    }
+    if (row.drafts?.whyTheyRank) out.push(`Why they rank: ${row.drafts.whyTheyRank}`);
+    if (row.serp.paa.length) out.push("People also ask:", ...row.serp.paa.map((q) => `- ${q}`));
+  }
+
+  out.push("", "WHAT TO DO", `- Decision: ${ROW_ACTION[row.action]}${where ? ` → ${where}` : ""}`);
+  if (used) {
+    out.push(`- Use it as: ${opts.map((o) => USE_OPTION_LABEL[o]).join(", ")}`);
+    const d = row.drafts;
+    if (d?.alreadyOnPage) out.push(`- Already on the page: ${d.alreadyOnPage}`);
+    if (opts.includes("title_meta")) {
+      out.push(`- Suggested SEO title: ${d?.title ?? "(no draft yet)"}`);
+      out.push(`- Suggested meta description: ${d?.meta ?? "(no draft yet)"}`);
+      if (d?.titleKeepsPrimary === false) out.push("  Note: this title drops the page's main keyword - fix that.");
+    }
+    if (opts.includes("h2")) out.push(`- Suggested H2: ${d?.h2 ?? "(no draft yet)"}`);
+    if (opts.includes("faq")) out.push(`- Suggested FAQ: ${d?.faqQuestion ? `${d.faqQuestion}${d.faqAnswer ? ` / ${d.faqAnswer}` : ""}` : "(no draft yet)"}`);
+    if (opts.includes("paragraph")) out.push(`- Suggested paragraph: ${d?.paragraph ?? "(no draft yet)"}`);
+    if (opts.includes("template")) out.push(`- Template / tool idea: ${d?.template ?? "(no draft yet)"}`);
+    if (opts.includes("link_text")) out.push(`- Link text: ${row.anchors.length ? row.anchors.map((a) => `"${a}"`).join(", ") : `the search term itself ("${row.query}")`}`);
+  }
+  if (row.reason) out.push(`- Claude's note: ${row.reason}`);
+  if (row.matchedKeyword) out.push(`- Found through the cluster keyword: ${row.matchedKeyword}`);
+  if (row.gain) out.push(`- Estimated benefit: about +${NUM.format(row.gain.clicks)} clicks in 90 days ${row.gain.basis === "now" ? "at the current rank, with a normal click rate" : "if the page climbs to #5"} (an estimate).`);
+
+  out.push(
+    "",
+    "WHAT TO RETURN",
+    "1. Each new or rewritten piece in full, ready to paste, with where it goes (after which heading).",
+    "2. The new SEO title and meta description, if they change.",
+    "3. At the end, a separate section titled \"WHAT'S NEW\" listing every change and why it helps this search.",
   );
   return out.join("\n");
 }
